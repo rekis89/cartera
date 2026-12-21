@@ -33,7 +33,7 @@ y entra en http://localhost:8000. Pulsa **«Probar con datos de ejemplo»** para
 2. En el repositorio: **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main` / `(root)` → Save**.
 3. En un minuto estará en `https://TU-USUARIO.github.io/cartera/`.
 
-El repositorio de la **app** puede ser público: solo contiene el código. **Tus datos nunca están ahí.**
+El repositorio de la **app** puede ser público: solo contiene el código. **Tus datos nunca están ahí** (como mucho `acceso.json`, la llave cifrada que se explica abajo).
 (GitHub Pages en repos privados requiere plan de pago; por eso los datos van aparte, ver abajo.)
 
 ## Dónde viven tus datos
@@ -42,24 +42,32 @@ El repositorio de la **app** puede ser público: solo contiene el código. **Tus
 |---|---|---|
 | Navegador (por defecto) | Cifrados en el almacenamiento local del navegador | Uso diario en un dispositivo |
 | Copia de seguridad | Ajustes → «Descargar copia cifrada» (.json) | Guárdala en tu nube o un USB. Hazla a menudo |
-| GitHub (opcional) | Un repositorio **privado** aparte con el fichero cifrado | Usarla en el móvil y el ordenador con los mismos datos |
+| Cartera online (GitHub) | Un repositorio **privado** aparte con el fichero cifrado | Usarla en el móvil y el ordenador con los mismos datos |
 
-### Configurar la sincronización con GitHub (opcional)
+### Cartera online: abrirla en cualquier dispositivo solo con la contraseña
 
-1. Crea un repositorio **privado** vacío, p. ej. `mis-datos-cartera` (marca «Add a README» para que tenga rama `main`).
-2. Crea un token: **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
-   - *Repository access*: **Only select repositories** → `mis-datos-cartera`
-   - *Permissions → Repository permissions → Contents*: **Read and write**
-   - Pon caducidad (p. ej. 1 año) y apúntate de renovarlo.
-3. En la app: **Ajustes → Sincronizar con GitHub**, rellena usuario, repositorio y token → «Guardar y subir».
-4. En otro dispositivo: pantalla inicial → **«Desde GitHub»** con los mismos datos y tu contraseña.
+Se configura una vez, desde el dispositivo donde ya tienes tus datos:
 
-Lo que se sube es el mismo fichero cifrado de la copia de seguridad. El token también va dentro, cifrado.
+1. Crea en GitHub un repositorio **privado**, p. ej. `cartera-datos` (marca «Add a README» para que tenga rama `main`).
+2. En la app: **Ajustes → Cartera online → «Crear la llave en GitHub»**.
+   - *Repository access*: **Only select repositories** → solo `cartera-datos`. Nunca el repositorio de la web.
+   - *Permissions → Contents*: **Read and write**.
+3. Pega la llave en la app y pulsa **Conectar**. Tu cartera cifrada se sube al repositorio privado.
+4. Usa una contraseña de **12 caracteres o más** (Ajustes → Seguridad → Cambiar contraseña).
+5. Pulsa **Crear acceso.json** y sube ese fichero a la raíz del repositorio de la **web**.
+
+En unos minutos, cualquier dispositivo que abra la web pedirá solo la contraseña.
+
+- Cada cambio se guarda online solo. Al volver a la app se cargan los cambios hechos en otros dispositivos.
+- Si dos dispositivos cambian la cartera a la vez, la app pregunta con cuál te quedas y descarga una copia si descartas la de ese dispositivo.
+- **Al cambiar la contraseña** se descarga un `acceso.json` nuevo: súbelo en lugar del anterior.
+- **Cuando la llave caduque**, crea otra, pégala en Ajustes y vuelve a crear y subir `acceso.json`.
 
 ## Seguridad
 
 - Cifrado AES-256-GCM; la clave se deriva de tu contraseña con PBKDF2-SHA256 (600.000 iteraciones). Todo ocurre en tu navegador.
 - **Si olvidas la contraseña no hay forma de recuperar los datos.** Usa una que recuerdes o guárdala en tu gestor de contraseñas.
+- `acceso.json` es público: contiene la dirección de tu repositorio privado y su llave, cifradas con tu contraseña. Alguien podría descargarlo y probar contraseñas sin límite, así que **la fuerza de tu contraseña es lo que lo protege**. Si sospechas algo, borra la llave en GitHub (Settings → Personal access tokens) y deja de servir al momento.
 - Las únicas llamadas externas son: el tipo de cambio del BCE (solo se envía la fecha y la divisa) y GitHub si lo configuras.
 
 ## Formato del CSV

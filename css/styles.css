@@ -303,3 +303,11 @@ tr.closed td { opacity: .6; }
   body { background: #fff; color: #000; }
   .card, .kpi { box-shadow: none; border-color: #ddd; }
 }
+
+/* Estado de la cartera online (en móvil no se ve la barra lateral) */
+.sync-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); align-self: center; margin-right: 4px; flex: none; }
+.sync-dot.ok { background: var(--pos); }
+.sync-dot.err { background: var(--neg); }
+.sync-dot.busy { background: var(--warn); }
+.step { margin: 0; font-size: 13px; }
+details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }

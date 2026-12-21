@@ -6,6 +6,7 @@
   'use strict';
 
   const STORAGE_KEY = 'cartera-fifo/vault';
+  const SYNC_KEY = 'cartera-fifo/synced'; // updatedAt de la última versión idéntica aquí y en GitHub
   const ITER = 600000;
   const te = new TextEncoder(), td = new TextDecoder();
 
@@ -71,14 +72,40 @@
   const Store = {
     load() { try { const s = localStorage.getItem(STORAGE_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; } },
     save(vault) { localStorage.setItem(STORAGE_KEY, JSON.stringify(vault)); },
-    clear() { localStorage.removeItem(STORAGE_KEY); },
+    clear() { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SYNC_KEY); },
+    synced() { return localStorage.getItem(SYNC_KEY); },
+    setSynced(at) { if (at) localStorage.setItem(SYNC_KEY, at); else localStorage.removeItem(SYNC_KEY); },
+  };
+
+  /*
+   * Acceso solo con contraseña: `acceso.json` se publica junto a la app y contiene, CIFRADO con tu
+   * contraseña, dónde está tu cartera (repositorio privado) y el token para leerla. Sin la contraseña no sirve.
+   */
+  const Access = {
+    FILE: 'acceso.json',
+    async load() {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const r = await fetch(this.FILE, { cache: 'no-store', signal: ctl.signal });
+        if (!r.ok) return null;
+        const j = await r.json();
+        return isVault(j) && j.kind === 'acceso' ? j : null;
+      } catch (e) { return null; } finally { clearTimeout(t); }
+    },
+    async build(cfg, password) {
+      const s = await Session.create(password); // sal propia, distinta de la de la cartera
+      const { owner, repo, path, branch, token, tokenAt } = cfg;
+      return Object.assign(await s.encrypt({ owner, repo, path, branch, token, tokenAt }), { kind: 'acceso' });
+    },
+    async open(file, password) { return (await Session.open(file, password)).data; },
   };
 
   /* --------- Sincronización con un repositorio (privado) de GitHub vía API --------- */
   const GitHub = {
+    base: 'https://api.github.com',
     url(cfg) {
       const path = (cfg.path || 'cartera.vault.json').split('/').map(encodeURIComponent).join('/');
-      return `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${path}`;
+      return `${this.base}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${path}`;
     },
     headers(cfg) {
       return { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
@@ -86,7 +113,7 @@
     async get(cfg) {
       const r = await fetch(this.url(cfg) + (cfg.branch ? `?ref=${encodeURIComponent(cfg.branch)}` : ''), { headers: this.headers(cfg), cache: 'no-store' });
       if (r.status === 404) return null;
-      if (!r.ok) throw new Error(await GitHub.err(r));
+      if (!r.ok) throw await GitHub.fail(r);
       const j = await r.json();
       const text = td.decode(unb64(j.content.replace(/\n/g, '')));
       return { sha: j.sha, vault: JSON.parse(text) };
@@ -99,9 +126,10 @@
       if (sha) body.sha = sha;
       if (cfg.branch) body.branch = cfg.branch;
       const r = await fetch(this.url(cfg), { method: 'PUT', headers: { ...this.headers(cfg), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (!r.ok) throw new Error(await GitHub.err(r));
+      if (!r.ok) throw await GitHub.fail(r);
       return (await r.json()).content.sha;
     },
+    async fail(r) { const e = new Error(await GitHub.err(r)); e.status = r.status; return e; },
     async err(r) {
       let m = `GitHub respondió ${r.status}`;
       try { const j = await r.json(); if (j.message) m += `: ${j.message}`; } catch (e) { /* sin cuerpo */ }
@@ -161,5 +189,5 @@
     },
   };
 
-  root.Vault = { Session, Store, GitHub, FX, isVault, STORAGE_KEY };
+  root.Vault = { Session, Store, Access, GitHub, FX, isVault, STORAGE_KEY };
 })(window);

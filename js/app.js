@@ -12,6 +12,7 @@
 
   const S = {
     session: null, data: null, demo: false, result: null, tax: null, lastVault: null, ghSha: null,
+    access: null, accessCfg: null, syncing: false,
     ui: { opsFilter: { q: '', asset: '', type: '', year: '' }, showClosed: false, taxYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
   };
 
@@ -63,6 +64,18 @@
     return d;
   }
   function closeModal() { const d = $('#genericDialog'); if (d.open) d.close(); }
+
+  function chooseBox(title, html, options) {
+    return new Promise((resolve) => {
+      const d = modal(`
+        <header class="modal-head"><h2>${esc(title)}</h2></header>
+        <div>${html}</div>
+        <footer class="modal-foot">${options.map(([v, l, c]) => `<button type="button" class="btn ${c}" data-choice="${v}">${esc(l)}</button>`).join('')}</footer>`);
+      let value = '';
+      $$('[data-choice]', d).forEach((b) => b.addEventListener('click', () => { value = b.dataset.choice; d.close(); }));
+      d.addEventListener('close', () => resolve(value), { once: true });
+    });
+  }
 
   function confirmBox(title, html, okLabel, danger) {
     return new Promise((resolve) => {
@@ -138,106 +151,207 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(persist, 300);
   }
-  async function persist() {
+  /** Cifra y guarda en este navegador. */
+  async function saveLocal() {
     clearTimeout(saveTimer); saveTimer = null;
-    if (S.demo || !S.session) return;
     const session = S.session, data = S.data;
+    S.dirty = false; // lo que cambie mientras se cifra vuelve a marcarlo
     const vault = await session.encrypt(data);
     Vault.Store.save(vault);
-    S.dirty = false;
+    if (S.session === session) S.lastVault = vault;
+    return vault;
+  }
+  async function persist() {
+    if (S.demo || !S.session) return;
+    const session = S.session;
+    await saveLocal();
     if (S.session !== session) return; // se bloqueó mientras cifraba
-    S.lastVault = vault;
-    if (ghReady() && data.settings.autoSync) scheduleSync();
+    if (ghReady() && S.data.settings.autoSync) scheduleSync();
   }
 
   /* ---------------- GitHub ---------------- */
   const ghCfg = () => S.data.settings.github || {};
   const ghReady = () => { const g = ghCfg(); return !!(g.owner && g.repo && g.token); };
   let syncTimer = null;
-  function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => ghPush(false), 2500); }
+  function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => { syncTimer = null; ghPush(); }, 1200); }
 
   function setBadge(state, text) {
     const b = $('#syncBadge');
     b.className = 'sync-badge ' + (state || '');
     b.innerHTML = `<span class="dot"></span>${esc(text)}`;
+    const m = $('#syncDot');
+    m.className = 'sync-dot ' + (state || ''); m.title = text; m.setAttribute('aria-label', text);
   }
   function refreshBadge() {
     if (S.demo) setBadge('', 'Modo demo');
-    else if (ghReady()) setBadge('ok', 'GitHub conectado');
+    else if (ghReady()) setBadge('ok', 'Cartera online conectada');
     else setBadge('', 'Solo en este navegador');
   }
+  const syncedBadge = () => setBadge('ok', 'Sincronizado ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
 
-  async function ghPush(force) {
-    if (!ghReady() || S.demo) return;
-    setBadge('busy', 'Subiendo a GitHub…');
+  /** De dos conexiones, la que tiene la llave más reciente. */
+  const newestCfg = (a, b) => (!a || !a.token ? b : !b || !b.token ? a : (b.tokenAt || '') > (a.tokenAt || '') ? b : a);
+
+  /** ¿Hay cambios en este dispositivo que aún no están en GitHub? */
+  const localAhead = () => S.dirty || !S.lastVault || S.lastVault.updatedAt !== Vault.Store.synced();
+
+  /** Ejecuta una operación de sincronización; nunca dos a la vez. */
+  async function syncing(label, fn) {
+    if (!ghReady() || S.demo || !S.session) return false;
+    if (S.syncing) { scheduleSync(); return false; }
+    S.syncing = true;
+    const session = S.session;
+    setBadge('busy', label);
     try {
-      if (!S.lastVault) S.lastVault = await S.session.encrypt(S.data);
-      if (S.ghSha === null || force) {
-        const remote = await Vault.GitHub.get(ghCfg());
-        S.ghSha = remote ? remote.sha : undefined;
+      try { return await fn(); }
+      catch (e) {
+        // Llave renovada en otro dispositivo: el fichero de acceso publicado puede traer la nueva
+        const cfg = e.status === 401 && S.session === session ? await S.accessCfg : null;
+        if (!cfg || !cfg.token || cfg.token === ghCfg().token || S.session !== session) throw e;
+        S.data.settings.github = cfg;
+        return await fn();
       }
-      try {
-        S.ghSha = await Vault.GitHub.put(ghCfg(), S.lastVault, S.ghSha);
-      } catch (e) {
-        if (/409|422|does not match|sha/.test(e.message)) {
-          const ok = await confirmBox('Hay cambios en GitHub', '<p>La copia de GitHub ha cambiado desde otro dispositivo. ¿Quieres <b>sobrescribirla</b> con la de este navegador? (Si no, usa «Descargar de GitHub» en Ajustes.)</p>', 'Sobrescribir', true);
-          if (!ok) { setBadge('err', 'Sin sincronizar'); return; }
-          const remote = await Vault.GitHub.get(ghCfg());
-          S.ghSha = await Vault.GitHub.put(ghCfg(), S.lastVault, remote && remote.sha);
-        } else throw e;
-      }
-      setBadge('ok', 'Sincronizado ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
-      return true;
     } catch (e) {
-      setBadge('err', 'Error de sincronización');
-      toast(e.message, true);
+      if (S.session) {
+        setBadge('err', 'Sin sincronizar');
+        toast(e instanceof TypeError ? 'Sin conexión: tus cambios quedan guardados aquí y se subirán después.' : e.message, true);
+      }
       return false;
-    }
+    } finally { S.syncing = false; }
   }
 
-  /** Descarga de GitHub y descifra (pidiendo la contraseña si se cambió en otro dispositivo). */
-  async function ghPull(silentIfOlder) {
-    setBadge('busy', 'Descargando…');
-    try {
-      const remote = await Vault.GitHub.get(ghCfg());
-      if (!remote) { refreshBadge(); toast('No hay copia en GitHub todavía. Pulsa «Subir ahora».'); return; }
-      S.ghSha = remote.sha;
-      const localAt = S.lastVault && S.lastVault.updatedAt;
-      if (silentIfOlder && localAt && remote.vault.updatedAt <= localAt) { refreshBadge(); return; }
-      if (silentIfOlder) {
-        const ok = await confirmBox('Versión más reciente en GitHub',
-          `<p>La copia de GitHub es del <b>${new Date(remote.vault.updatedAt).toLocaleString('es-ES')}</b>, más reciente que la de este navegador. ¿Cargarla?</p>`, 'Cargar');
-        if (!ok) { refreshBadge(); return; }
+  /** Sube la versión local. Si GitHub tiene cambios que aquí no se han visto, pregunta antes. */
+  function ghPush() {
+    return syncing('Guardando online…', async () => {
+      const session = S.session;
+      if (S.dirty || !S.lastVault) { clearTimeout(saveTimer); await saveLocal(); }
+      if (S.ghSha === null) {
+        const remote = await Vault.GitHub.get(ghCfg());
+        if (S.session !== session) return false;
+        if (remote && remote.vault.updatedAt !== Vault.Store.synced()) return resolveConflict(remote);
+        S.ghSha = remote ? remote.sha : undefined;
       }
-      let data;
-      try { data = await S.session.decrypt(remote.vault); }
+      try { await putVault(S.lastVault, S.ghSha); }
       catch (e) {
-        const pw = await askPassword('Contraseña de la copia de GitHub', 'La copia remota usa otra contraseña (¿la cambiaste en otro dispositivo?).');
-        if (!pw) { refreshBadge(); return; }
-        const opened = await Vault.Session.open(remote.vault, pw);
-        S.session = opened.session; data = opened.data;
+        if (![409, 422].includes(e.status)) throw e;
+        const remote = await Vault.GitHub.get(ghCfg());
+        if (S.session !== session) return false;
+        if (!remote) throw e;
+        if (remote.vault.updatedAt !== Vault.Store.synced()) return resolveConflict(remote);
+        await putVault(S.lastVault, remote.sha);
       }
-      const gh = S.data.settings.github;
-      S.data = migrate(data);
-      S.data.settings.github = Object.assign({}, S.data.settings.github, gh);
-      S.lastVault = remote.vault;
-      Vault.Store.save(remote.vault);
-      recompute(); render();
-      setBadge('ok', 'Actualizado desde GitHub');
-      toast('Cartera actualizada desde GitHub');
-    } catch (e) {
-      setBadge('err', 'Error de sincronización');
-      toast(e.message, true);
+      if (S.session) syncedBadge();
+      return true;
+    });
+  }
+  async function putVault(vault, sha) {
+    S.ghSha = await Vault.GitHub.put(ghCfg(), vault, sha);
+    Vault.Store.setSynced(vault.updatedAt);
+  }
+
+  /** Trae la última versión. Sin cambios locales pendientes se carga sola; si los hay, se suben o se pregunta. */
+  function ghPull(manual) {
+    return syncing('Buscando cambios…', async () => {
+      const session = S.session;
+      const remote = await Vault.GitHub.get(ghCfg());
+      if (S.session !== session) return false;
+      if (!remote) {
+        S.ghSha = undefined; refreshBadge(); scheduleSync();
+        return true;
+      }
+      if (S.lastVault && !S.dirty && remote.vault.updatedAt === S.lastVault.updatedAt) {
+        S.ghSha = remote.sha; Vault.Store.setSynced(remote.vault.updatedAt); syncedBadge();
+        if (manual) toast('Ya tienes la última versión');
+        return true;
+      }
+      if (localAhead()) {
+        if (remote.vault.updatedAt !== Vault.Store.synced()) return resolveConflict(remote);
+        S.ghSha = remote.sha; scheduleSync(); // solo cambió este dispositivo
+        return true;
+      }
+      return loadRemote(remote);
+    });
+  }
+
+  /** Sustituye los datos abiertos por los de GitHub (pide la contraseña si se cambió en otro dispositivo). */
+  async function loadRemote(remote) {
+    let session = S.session, data;
+    try { data = await session.decrypt(remote.vault); }
+    catch (e) {
+      const pw = await askPassword('Contraseña de la cartera online', 'Escribe la contraseña de la cartera online para abrirla en este dispositivo.');
+      if (!pw) { setBadge('err', 'Sin sincronizar'); return false; }
+      ({ session, data } = await Vault.Session.open(remote.vault, pw));
     }
+    if (!S.session) return false;
+    const gh = ghCfg();
+    clearTimeout(saveTimer); clearTimeout(syncTimer);
+    S.session = session; S.dirty = false;
+    S.data = migrate(data);
+    const remoteToken = ghCfg().token;
+    S.data.settings.github = newestCfg(gh, ghCfg()); // la que acaba de funcionar, salvo que allí haya otra más nueva
+    S.lastVault = remote.vault; S.ghSha = remote.sha;
+    Vault.Store.save(remote.vault); Vault.Store.setSynced(remote.vault.updatedAt);
+    if (ghCfg().token !== remoteToken) scheduleSave();
+    recompute(); render(); syncedBadge();
+    toast('Cartera actualizada');
+    return true;
+  }
+
+  /** Dos versiones distintas: elige la persona. La versión local descartada se descarga como copia. */
+  async function resolveConflict(remote) {
+    const when = (at) => new Date(at).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+    const pick = await chooseBox('Hay dos versiones de tu cartera',
+      `<p>La cartera <b>online</b> (${when(remote.vault.updatedAt)}) y la de <b>este dispositivo</b> (${S.lastVault ? when(S.lastVault.updatedAt) : 'sin guardar'}, ${S.data.ops.length} operaciones) no coinciden. ¿Con cuál te quedas?</p>
+       <p class="small muted">Si eliges la online, se descargará antes una copia cifrada de la de este dispositivo.</p>`,
+      [['remote', 'Usar la online', 'primary'], ['local', 'Usar la de este dispositivo', 'ghost'], ['', 'Ahora no', 'ghost']]);
+    if (!S.session) return false;
+    if (pick === 'remote') {
+      if (S.data.ops.length) download(`cartera-fifo-${today()}-este-dispositivo.json`, JSON.stringify(await S.session.encrypt(S.data)), 'application/json');
+      return loadRemote(remote);
+    }
+    if (pick === 'local') {
+      await saveLocal();
+      await putVault(S.lastVault, remote.sha);
+      syncedBadge();
+      return true;
+    }
+    setBadge('err', 'Sin sincronizar');
+    return false;
+  }
+
+  /** Al bloquear o salir: sube en segundo plano lo pendiente. Si falla, se subirá al volver a abrir. */
+  async function flush() {
+    if (!S.session || S.demo) return;
+    const pendingSync = syncTimer !== null || S.dirty;
+    const cfg = Object.assign({}, ghCfg()), ready = ghReady() && S.data.settings.autoSync, sha = S.ghSha, session = S.session;
+    const busy = S.syncing;
+    clearTimeout(syncTimer); syncTimer = null;
+    let vault = S.lastVault;
+    if (S.dirty) { vault = await saveLocal(); }
+    if (!pendingSync || !ready || busy || sha === null || !vault) return;
+    try {
+      const next = await Vault.GitHub.put(cfg, vault, sha);
+      Vault.Store.setSynced(vault.updatedAt);
+      if (S.session === session) { S.ghSha = next; syncedBadge(); }
+    } catch (e) { if (S.session === session) scheduleSync(); }
   }
 
   /* ---------------- Bloqueo / inicio ---------------- */
+  let f_mode = 'unlock';
+  /** Pantalla inicial: cartera de este dispositivo, cartera online o crear una nueva. */
+  const lockMode = () => (Vault.Store.load() ? 'unlock' : S.access ? 'online' : 'create');
+
   function showLock(mode) {
     $('#app').classList.add('hidden');
     $('#lock').classList.remove('hidden');
     ['#unlockForm', '#createForm', '#ghRestoreForm'].forEach((s) => $(s).classList.add('hidden'));
-    const f = { unlock: '#unlockForm', create: '#createForm', gh: '#ghRestoreForm' }[mode];
+    const f = { unlock: '#unlockForm', online: '#unlockForm', create: '#createForm', gh: '#ghRestoreForm' }[mode];
     $(f).classList.remove('hidden');
+    if (f === '#unlockForm') {
+      f_mode = mode;
+      $('#unlockHint').classList.toggle('hidden', mode !== 'online');
+      $('#forgotBtn').textContent = mode === 'online' ? 'Usar otra cartera en este dispositivo' : '¿Empezar de cero en este navegador?';
+    }
     $$('.err', $('#lock')).forEach((e) => (e.textContent = ''));
     const first = $('input', $(f)); if (first) setTimeout(() => first.focus(), 50);
   }
@@ -254,17 +368,18 @@
     refreshBadge();
     route();
     resetIdle();
-    if (!S.demo && ghReady() && !opts.skipPull) ghPull(true);
+    if (!S.demo && ghReady() && !opts.skipPull) ghPull();
   }
 
   function lock() {
-    if (S.session && !S.demo && S.dirty) persist();
-    clearTimeout(syncTimer);
+    flush();
+    clearTimeout(syncTimer); syncTimer = null;
+    S.accessCfg = null; S.dirty = false;
     S.session = null; S.data = null; S.result = null; S.tax = null; S.demo = false;
     $('#view').innerHTML = '';
     $$('dialog[open]').forEach((d) => d.close());
     Charts.hideTip();
-    showLock(Vault.Store.load() ? 'unlock' : 'create');
+    showLock(lockMode());
   }
 
   let idleTimer = null;
@@ -276,15 +391,73 @@
   }
   ['mousemove', 'keydown', 'touchstart', 'scroll'].forEach((ev) => document.addEventListener(ev, () => { if (S.session) resetIdle(); }, { passive: true }));
 
+  /** Abre la cartera local y, si hay acceso online, la conecta con la misma contraseña. */
+  async function unlock(pw) {
+    const vault = f_mode === 'online' ? null : Vault.Store.load();
+    let local = null;
+    if (vault) {
+      try { local = await Vault.Session.open(vault, pw); }
+      catch (e) { if (!S.access) throw e; }
+    }
+    const connected = local && (((local.data.settings || {}).github || {}).token);
+    if (local && (connected || !S.access)) {
+      // Se descifra aparte por si el token guardado aquí ya no vale
+      S.accessCfg = S.access ? Vault.Access.open(S.access, pw).catch(() => null) : null;
+      return start(local.session, local.data, { vault });
+    }
+    let cfg;
+    try { cfg = await Vault.Access.open(S.access, pw); }
+    catch (e) {
+      if (local) return start(local.session, local.data, { vault }); // cartera local con otra contraseña que la online
+      throw new Error('Contraseña incorrecta');
+    }
+    let remote;
+    try { remote = await Vault.GitHub.get(cfg); }
+    catch (e) {
+      if (!local) throw e.status === 401 ? new Error('La llave de la cartera online ha caducado. Renuévala en Ajustes desde un dispositivo ya conectado.') : e;
+      await start(local.session, local.data, { vault });
+      toast('No se pudo abrir la cartera online: ' + e.message, true);
+      return;
+    }
+    if (!remote) {
+      if (local) return start(local.session, local.data, { vault });
+      throw new Error('Todavía no hay ninguna cartera guardada online.');
+    }
+    // Este dispositivo ya tenía otra cartera: no se pierde sin preguntar
+    const ops = local ? (local.data.ops || []).length : null;
+    if (vault && ops !== 0 && vault.updatedAt !== Vault.Store.synced()) {
+      const pick = await chooseBox('Este dispositivo ya tenía una cartera',
+        `<p>Aquí hay guardada una cartera ${local ? `con <b>${ops} operaciones</b>` : 'con otra contraseña'} que no está conectada con la online. ¿Cuál quieres abrir?</p>
+         <p class="small muted">Si abres la online, se descargará antes una copia cifrada de la de aquí.</p>`,
+        [['remote', 'Abrir la online', 'primary'], ...(local ? [['local', 'Abrir la de aquí', 'ghost']] : []), ['', 'Cancelar', 'ghost']]);
+      if (pick === 'local') return start(local.session, local.data, { vault });
+      if (pick !== 'remote') return;
+      download(`cartera-fifo-${today()}-este-dispositivo.json`, JSON.stringify(vault), 'application/json');
+    }
+    let opened;
+    try { opened = await Vault.Session.open(remote.vault, pw); }
+    catch (e) { // contraseña cambiada sin renovar el fichero de acceso
+      const pw2 = await askPassword('Contraseña nueva', 'La contraseña de la cartera se cambió después de crear el acceso. Escribe la nueva.');
+      if (!pw2) return;
+      opened = await Vault.Session.open(remote.vault, pw2);
+    }
+    const data = migrate(opened.data);
+    const savedToken = data.settings.github.token;
+    data.settings.github = newestCfg(cfg, data.settings.github);
+    Vault.Store.save(remote.vault); Vault.Store.setSynced(remote.vault.updatedAt);
+    await start(opened.session, data, { vault: remote.vault, skipPull: true });
+    S.ghSha = remote.sha; S.accessCfg = Promise.resolve(cfg);
+    syncedBadge();
+    if (data.settings.github.token !== savedToken) scheduleSave();
+  }
+
   function bindLock() {
     $('#unlockForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = $('button[type=submit]', e.target); btn.disabled = true; btn.textContent = 'Descifrando…';
-      try {
-        const vault = Vault.Store.load();
-        const { session, data } = await Vault.Session.open(vault, $('#unlockPass').value);
-        await start(session, data, { vault });
-      } catch (err) { $('#unlockErr').textContent = err.message; }
+      $('#unlockErr').textContent = '';
+      try { await unlock($('#unlockPass').value); }
+      catch (err) { $('#unlockErr').textContent = err instanceof TypeError ? 'No hay conexión con GitHub. Inténtalo de nuevo.' : err.message; }
       btn.disabled = false; btn.textContent = 'Desbloquear';
     });
 
@@ -300,9 +473,10 @@
     });
 
     $('#forgotBtn').addEventListener('click', async () => {
+      if (f_mode === 'online') { showLock('create'); return; }
       const ok = await confirmBox('Empezar de cero',
         '<p>Se <b>borrarán los datos cifrados guardados en este navegador</b>. Si tienes copia de seguridad o GitHub podrás restaurarlos después. Esto no se puede deshacer.</p>', 'Borrar y empezar', true);
-      if (ok) { Vault.Store.clear(); showLock('create'); }
+      if (ok) { Vault.Store.clear(); showLock(lockMode()); }
     });
 
     $('#demoBtn').addEventListener('click', () => start(null, demoState(), { demo: true }));
@@ -318,7 +492,7 @@
         const pw = await askPassword('Contraseña de la copia', 'Introduce la contraseña con la que se creó esta copia.');
         if (!pw) return;
         const { session, data } = await Vault.Session.open(vault, pw);
-        Vault.Store.save(vault);
+        Vault.Store.save(vault); Vault.Store.setSynced(null);
         await start(session, data, { vault });
         toast('Copia restaurada');
       } catch (err) { $('#createErr').textContent = err.message; }
@@ -336,7 +510,7 @@
         const { session, data } = await Vault.Session.open(remote.vault, $('#ghrPass').value);
         data.settings = data.settings || {};
         data.settings.github = Object.assign({}, data.settings.github, cfg);
-        Vault.Store.save(remote.vault);
+        Vault.Store.save(remote.vault); Vault.Store.setSynced(remote.vault.updatedAt);
         await start(session, data, { vault: remote.vault, skipPull: true });
         S.ghSha = remote.sha;
         await persist();
@@ -465,7 +639,7 @@
     if (!S.demo) {
       const lb = S.data.settings.lastBackup;
       if (!ghReady() && (!lb || Date.now() - Date.parse(lb) > 30 * 864e5)) {
-        out.push(['warn', '!', `Tus datos solo están en este navegador${lb ? ' y tu última copia es de hace más de 30 días' : ''}. Haz una <a href="#ajustes">copia de seguridad</a> o conecta GitHub.`]);
+        out.push(['warn', '!', `Tus datos solo están en este navegador${lb ? ' y tu última copia es de hace más de 30 días' : ''}. Haz una <a href="#ajustes">copia de seguridad</a> o activa la <a href="#ajustes">cartera online</a>.`]);
       }
     }
     if (!out.length) out.push(['ok', '✓', 'Todo en orden.']);
@@ -822,25 +996,37 @@
         </div>
       </div>
 
-      <div class="card"><div class="card-head"><h3>Sincronizar con GitHub</h3><span class="pill ${ghReady() ? 'dividend' : ''}">${ghReady() ? 'Conectado' : 'Opcional'}</span></div>
-        <p>Guarda tu cartera <b>cifrada</b> en un repositorio <b>privado</b> para usarla desde el móvil u otro ordenador. Necesitas un token «fine-grained» con permiso <i>Contents: Read and write</i> solo sobre ese repositorio (ver README).</p>
+      <div class="card"><div class="card-head"><h3>Cartera online</h3><span class="pill ${ghReady() ? 'dividend' : ''}">${ghReady() ? 'Conectada' : 'Sin conectar'}</span></div>
+        <p>Ten la misma cartera en el móvil y en el ordenador. Se guarda <b>cifrada</b> en un repositorio <b>privado</b> tuyo de GitHub.</p>
         <form id="ghForm" class="stack">
+          <h4 class="step">1 · Conectar este dispositivo</h4>
           <div class="grid2">
-            <label class="field"><span>Usuario/organización</span><input name="owner" value="${esc(g.owner || '')}" placeholder="tu-usuario"></label>
-            <label class="field"><span>Repositorio privado</span><input name="repo" value="${esc(g.repo || '')}" placeholder="mis-datos-cartera"></label>
+            <label class="field"><span>Usuario de GitHub</span><input name="owner" value="${esc(g.owner || pagesSite().owner)}" placeholder="tu-usuario" autocapitalize="none"></label>
+            <label class="field"><span>Repositorio privado</span><input name="repo" value="${esc(g.repo || 'cartera-datos')}" autocapitalize="none"></label>
           </div>
-          <div class="grid2">
-            <label class="field"><span>Fichero</span><input name="path" value="${esc(g.path || 'cartera.vault.json')}"></label>
-            <label class="field"><span>Rama (opcional)</span><input name="branch" value="${esc(g.branch || '')}" placeholder="main"></label>
-          </div>
-          <label class="field"><span>Token</span><input name="token" type="password" value="${esc(g.token || '')}" placeholder="github_pat_…" autocomplete="off"></label>
-          <label class="check"><input type="checkbox" name="autoSync" ${st.autoSync ? 'checked' : ''}> Subir automáticamente cada cambio</label>
+          <label class="field"><span>Llave (token) de GitHub</span><input name="token" type="password" value="${esc(g.token || '')}" placeholder="github_pat_…" autocomplete="off"></label>
+          <p class="hint"><a href="https://github.com/settings/personal-access-tokens/new?name=Cartera&amp;description=Cartera%20FIFO&amp;expires_in=365&amp;contents=write" target="_blank" rel="noopener">Crear la llave en GitHub</a>: elige <b>Only select repositories</b> → solo el repositorio privado, con permiso <b>Contents: Read and write</b>.</p>
+          <details><summary>Opciones avanzadas</summary>
+            <div class="grid2" style="margin-top:10px">
+              <label class="field"><span>Fichero</span><input name="path" value="${esc(g.path || 'cartera.vault.json')}"></label>
+              <label class="field"><span>Rama (opcional)</span><input name="branch" value="${esc(g.branch || '')}" placeholder="main"></label>
+            </div>
+            <label class="check" style="margin-top:10px"><input type="checkbox" name="autoSync" ${st.autoSync ? 'checked' : ''}> Guardar online automáticamente cada cambio</label>
+          </details>
           <div class="btns">
-            <button class="btn primary sm" ${S.demo ? 'disabled' : ''}>Guardar y subir</button>
-            <button type="button" class="btn ghost sm" id="ghPull" ${ghReady() && !S.demo ? '' : 'disabled'}>Descargar de GitHub</button>
-            ${ghReady() ? '<button type="button" class="btn ghost sm danger" id="ghOff">Desconectar</button>' : ''}
+            <button class="btn primary sm" ${S.demo ? 'disabled' : ''}>${ghReady() ? 'Guardar conexión' : 'Conectar'}</button>
+            ${ghReady() ? `<button type="button" class="btn ghost sm" id="ghPull">Sincronizar ahora</button>
+            <button type="button" class="btn ghost sm danger" id="ghOff">Desconectar</button>` : ''}
           </div>
         </form>
+        <div class="stack" style="margin-top:18px">
+          <h4 class="step">2 · Entrar solo con la contraseña en cualquier dispositivo ${S.access ? '<span class="pill dividend">Activo</span>' : ''}</h4>
+          <p>${S.access ? 'Cualquier dispositivo que abra esta web te pedirá solo la contraseña. Vuelve a crear el fichero si renuevas la llave.' : 'Crea el fichero <b>acceso.json</b> y súbelo al repositorio de la web. Dentro va la llave, cifrada con tu contraseña.'}</p>
+          <div class="btns">
+            <button type="button" class="btn ${S.access ? 'ghost' : 'primary'} sm" id="accessBtn" ${ghReady() && !S.demo ? '' : 'disabled'}>Crear acceso.json</button>
+            ${pagesSite().upload ? `<a class="btn ghost sm" href="${esc(pagesSite().upload)}" target="_blank" rel="noopener">Subirlo a GitHub</a>` : ''}
+          </div>
+        </div>
       </div>
 
       <div class="card"><div class="card-head"><h3>Cálculo fiscal</h3></div>
@@ -859,7 +1045,7 @@
       <div class="card"><div class="card-head"><h3>Datos</h3></div>
         <div class="kv"><span class="muted">Activos</span><b>${S.data.assets.length}</b></div>
         <div class="kv"><span class="muted">Operaciones</span><b>${S.data.ops.length}</b></div>
-        <div class="kv"><span class="muted">Guardado</span><b>${S.demo ? 'No (demo)' : 'Cifrado en este navegador'}</b></div>
+        <div class="kv"><span class="muted">Guardado</span><b>${S.demo ? 'No (demo)' : ghReady() ? 'Cifrado aquí y online' : 'Cifrado en este navegador'}</b></div>
         <div class="btns" style="margin-top:12px"><button class="btn danger sm" id="wipeBtn" ${S.demo ? 'disabled' : ''}>Borrar todas las operaciones</button></div>
       </div>
     </div>`;
@@ -898,16 +1084,21 @@
     $('#ghForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd2 = new FormData(e.target);
+      const old = ghCfg();
+      const prev = JSON.stringify([ghCfg().owner, ghCfg().repo, ghCfg().path, ghCfg().branch]);
       st.github = { owner: fd2.get('owner').trim(), repo: fd2.get('repo').trim(), path: fd2.get('path').trim() || 'cartera.vault.json', branch: fd2.get('branch').trim(), token: fd2.get('token').trim() };
+      st.github.tokenAt = st.github.token === old.token && old.tokenAt ? old.tokenAt : new Date().toISOString();
       st.autoSync = !!fd2.get('autoSync');
       S.ghSha = null;
       if (!ghReady()) { toast('Completa usuario, repositorio y token', true); return; }
-      recompute(); await persist(); clearTimeout(syncTimer);
-      if (await ghPush(true)) toast('Conectado y subido a GitHub');
-      render();
+      if (prev !== JSON.stringify([st.github.owner, st.github.repo, st.github.path, st.github.branch])) Vault.Store.setSynced(null);
+      recompute(); await saveLocal(); clearTimeout(syncTimer); syncTimer = null;
+      if (await ghPush()) toast('Cartera guardada online');
+      if (S.data) render();
     });
-    const pull = $('#ghPull'); if (pull) pull.addEventListener('click', () => ghPull(false));
-    const off = $('#ghOff'); if (off) off.addEventListener('click', () => { st.github = {}; S.ghSha = null; commit(); refreshBadge(); });
+    const pull = $('#ghPull'); if (pull) pull.addEventListener('click', () => ghPull(true));
+    $('#accessBtn').addEventListener('click', () => createAccess());
+    const off = $('#ghOff'); if (off) off.addEventListener('click', () => { st.github = {}; S.ghSha = null; clearTimeout(syncTimer); syncTimer = null; Vault.Store.setSynced(null); commit(); refreshBadge(); });
     $('#washRule').addEventListener('change', (e) => { st.washRule = e.target.checked; commit(); });
     $('#autoLock').addEventListener('change', (e) => { st.autoLockMin = +e.target.value; commit(); resetIdle(); });
     $('#changePw').addEventListener('click', changePassword);
@@ -917,12 +1108,46 @@
     });
   };
 
+  /* ---------------- Acceso solo con contraseña ---------------- */
+  const MIN_ONLINE = 12; // el fichero de acceso es público: la contraseña es lo único que lo protege
+
+  /** Usuario y repositorio de la web cuando está en GitHub Pages (https://usuario.github.io/repo/). */
+  function pagesSite() {
+    const m = /^([^.]+)\.github\.io$/.exec(location.hostname);
+    if (!m) return { owner: '', upload: '' };
+    const repo = location.pathname.split('/').filter(Boolean)[0];
+    return { owner: m[1], upload: repo && !/\.html$/.test(repo) ? `https://github.com/${m[1]}/${repo}/upload/main` : '' };
+  }
+
+  /** Vuelve a mirar si hay acceso publicado (sin conexión se conserva lo que ya se sabía). */
+  async function refreshAccess() { S.access = (await Vault.Access.load()) || S.access; }
+
+  async function saveAccess(pw) {
+    const file = await Vault.Access.build(ghCfg(), pw);
+    download(Vault.Access.FILE, JSON.stringify(file), 'application/json');
+    toast('acceso.json descargado: súbelo al repositorio de la web');
+  }
+
+  async function createAccess() {
+    const pw = await askPassword('Crear acceso.json', 'Escribe la contraseña de tu cartera. Será la que pida la web en cualquier dispositivo.');
+    if (!pw) return;
+    try {
+      if (S.dirty || !S.lastVault) await saveLocal();
+      await Vault.Session.open(S.lastVault, pw);
+      if (pw.length < MIN_ONLINE) {
+        await chooseBox('Contraseña demasiado corta', `<p>El fichero de acceso será público, así que tu contraseña es lo único que lo protege. Cámbiala en <b>Seguridad</b> por una de al menos ${MIN_ONLINE} caracteres (por ejemplo, cuatro palabras al azar) y vuelve a crearlo.</p>`, [['ok', 'Entendido', 'primary']]);
+        return;
+      }
+      await saveAccess(pw);
+    } catch (e) { toast(e.message, true); }
+  }
+
   function changePassword() {
     const d = modal(`<form id="cpForm" class="stack">
       <header class="modal-head"><h2>Cambiar contraseña</h2></header>
       <label class="field"><span>Nueva contraseña</span><input type="password" id="cp1" minlength="8" required></label>
       <label class="field"><span>Repítela</span><input type="password" id="cp2" minlength="8" required></label>
-      <p class="hint">Tus copias antiguas seguirán abriéndose con la contraseña anterior.</p>
+      <p class="hint">Tus copias antiguas seguirán abriéndose con la contraseña anterior.${S.access ? ' Se descargará un <b>acceso.json</b> nuevo: súbelo a GitHub para que los demás dispositivos pidan la contraseña nueva.' : ''}</p>
       <p class="err" id="cpErr"></p>
       <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" id="cpCancel">Cancelar</button><button class="btn primary">Cambiar</button></footer>
     </form>`);
@@ -930,10 +1155,14 @@
     $('#cpForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if ($('#cp1').value !== $('#cp2').value) { $('#cpErr').textContent = 'No coinciden.'; return; }
-      S.session = await Vault.Session.create($('#cp1').value);
+      const pw = $('#cp1').value;
+      await refreshAccess(); // puede haberse publicado con la app ya abierta
+      if (S.access && ghReady() && pw.length < MIN_ONLINE) { $('#cpErr').textContent = `Con la cartera online usa al menos ${MIN_ONLINE} caracteres.`; return; }
+      S.session = await Vault.Session.create(pw);
       await persist();
       closeModal();
       toast('Contraseña cambiada');
+      if (S.access && ghReady()) await saveAccess(pw);
     });
     return d;
   }
@@ -1340,11 +1569,19 @@
     // Cerrar el diálogo genérico al pulsar fuera
     $('#genericDialog').addEventListener('click', (e) => { if (e.target.id === 'genericDialog') closeModal(); });
     window.addEventListener('resize', () => { if (S.data && S.view === 'resumen') afterRender.resumen(); });
+    // Al volver a la app se buscan cambios de otros dispositivos; al salir se sube lo pendiente
+    let lastCheck = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (!S.session || S.demo) return;
+      if (document.hidden) { flush(); return; }
+      refreshAccess();
+      if (ghReady() && !$('dialog[open]') && Date.now() - lastCheck > 15000) { lastCheck = Date.now(); ghPull(); }
+    });
     window.addEventListener('beforeunload', (e) => { if (S.dirty && S.session && !S.demo) { persist(); e.preventDefault(); e.returnValue = ''; } });
   }
 
   /* ===================== Arranque ===================== */
-  function init() {
+  async function init() {
     document.documentElement.dataset.theme = localStorage.getItem(THEME_KEY) ||
       (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
     if (localStorage.getItem(PRIV_KEY)) { document.body.classList.add('privacy'); $('#privacyBtn').classList.add('on'); }
@@ -1352,7 +1589,8 @@
       $('#lock .lock-sub').innerHTML = '<b class="neg">Este navegador no permite cifrado aquí. Abre la app desde https:// (GitHub Pages) o localhost.</b>';
     }
     bindLock(); bindOpForm(); bindAssetForm(); bindGlobal();
-    showLock(Vault.Store.load() ? 'unlock' : 'create');
+    S.access = await Vault.Access.load();
+    showLock(lockMode());
   }
   init();
 })();

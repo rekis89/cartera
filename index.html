@@ -18,6 +18,7 @@
     <p class="lock-sub">Tu inventario de inversiones con cálculo FIFO para la Renta. Cifrado en tu navegador.</p>
 
     <form id="unlockForm" class="stack hidden">
+      <p class="hint hidden" id="unlockHint">Escribe tu contraseña para abrir tu cartera en este dispositivo.</p>
       <label class="field"><span>Contraseña</span>
         <input type="password" id="unlockPass" autocomplete="current-password" required autofocus></label>
       <button class="btn primary block" type="submit">Desbloquear</button>
@@ -81,6 +82,7 @@
     <header class="topbar">
       <h1 id="viewTitle">Resumen</h1>
       <div class="top-actions">
+        <span id="syncDot" class="sync-dot" role="img"></span>
         <button class="icon-btn" id="privacyBtn" title="Ocultar importes"><i class="ic ic-eye"></i></button>
         <button class="icon-btn" id="themeBtn" title="Cambiar tema"><i class="ic ic-moon"></i></button>
         <button class="icon-btn" id="lockBtn" title="Bloquear"><i class="ic ic-lock"></i></button>
