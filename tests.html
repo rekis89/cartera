@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Tests · Cartera FIFO</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; background: #0f1115; color: #e8e8ea; padding: 24px; }
+  .ok { color: #53c556; } .ko { color: #eb6263; } code { color: #9db7ff; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<h1>Tests del motor FIFO</h1>
+<p id="summary"></p>
+<ul id="list"></ul>
+<script src="js/fifo.js"></script>
+<script src="js/csv.js"></script>
+<script>
+(function () {
+  const list = document.getElementById('list');
+  let pass = 0, fail = 0;
+  const close = (a, b, tol = 0.01) => Math.abs(a - b) <= tol;
+  function t(name, fn) {
+    try { fn(); pass++; list.insertAdjacentHTML('beforeend', `<li class="ok">✔ ${name}</li>`); }
+    catch (e) { fail++; list.insertAdjacentHTML('beforeend', `<li class="ko">✘ ${name}: <code>${e.message}</code></li>`); }
+  }
+  function eq(a, b, msg) { if (!close(a, b)) throw new Error(`${msg || ''} esperado ${b}, obtenido ${a}`); }
+
+  const A = { id: 'a', ticker: 'AAA', currency: 'EUR' };
+  const U = { id: 'u', ticker: 'USD1', currency: 'USD' };
+  let seq = 0;
+  const buy = (assetId, date, qty, price, extra) => ({ id: 'o' + (++seq), seq, type: 'buy', assetId, date, qty, price, fx: 1, ...extra });
+  const sell = (assetId, date, qty, price, extra) => ({ id: 'o' + (++seq), seq, type: 'sell', assetId, date, qty, price, fx: 1, ...extra });
+
+  t('FIFO básico con comisiones', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-10', 10, 100, { fee: 5 }),
+      buy('a', '2024-02-10', 10, 120, { fee: 5 }),
+      sell('a', '2024-06-10', 15, 130, { fee: 5 }),
+    ] });
+    const s = r.sales[0];
+    eq(s.cost, 1607.5, 'coste'); eq(s.proceeds, 1945, 'transmisión'); eq(s.gain, 337.5, 'ganancia');
+    eq(r.positions[0].qty, 5, 'acciones vivas'); eq(r.positions[0].cost, 602.5, 'coste vivo');
+    eq(s.matches.length, 2, 'lotes emparejados');
+  });
+
+  t('Conversión de divisa al tipo de cada fecha', () => {
+    const r = FIFO.compute({ assets: [U], ops: [
+      buy('u', '2024-01-10', 10, 100, { fx: 1.25, fee: 2 }),
+      sell('u', '2024-03-10', 10, 110, { fx: 1.10, fee: 2 }),
+    ] });
+    eq(r.sales[0].cost, 802); eq(r.sales[0].proceeds, 998); eq(r.sales[0].gain, 196);
+  });
+
+  t('Regla de los dos meses: recompra total difiere la pérdida', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-01', 10, 100),
+      sell('a', '2024-03-01', 10, 80),
+      buy('a', '2024-04-10', 10, 85),
+      sell('a', '2024-12-01', 10, 90),
+    ] });
+    eq(r.sales[0].gain, -200); eq(r.sales[0].computable, 0, 'computable 1ª venta'); eq(r.sales[0].deferred, 200);
+    eq(r.sales[1].cost, 1050, 'coste recompra con pérdida diferida');
+    eq(r.sales[1].computable, -150, 'computable 2ª venta');
+  });
+
+  t('Regla de los dos meses: recompra parcial (40 %)', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-01', 10, 100),
+      sell('a', '2024-05-01', 10, 80),
+      buy('a', '2024-05-20', 4, 81),
+    ] });
+    eq(r.sales[0].deferred, 80); eq(r.sales[0].computable, -120);
+    eq(r.positions[0].cost, 324 + 80, 'coste lote recomprado');
+  });
+
+  t('Regla de los dos meses: compra previa que sigue en cartera', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-01', 10, 100),
+      buy('a', '2024-02-15', 10, 70),
+      sell('a', '2024-03-01', 10, 80),
+    ] });
+    eq(r.sales[0].gain, -200); eq(r.sales[0].deferred, 200); eq(r.positions[0].cost, 900);
+  });
+
+  t('Sin recompra en ±2 meses la pérdida computa entera', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-01', 10, 100),
+      sell('a', '2024-06-01', 10, 80),
+      buy('a', '2024-08-02', 10, 85),
+    ] });
+    eq(r.sales[0].computable, -200);
+  });
+
+  t('Regla desactivable', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-01', 10, 100), sell('a', '2024-03-01', 10, 80), buy('a', '2024-03-10', 10, 85),
+    ] }, { washRule: false });
+    eq(r.sales[0].computable, -200);
+  });
+
+  t('Split 2x1 mantiene el coste', () => {
+    const r = FIFO.compute({ assets: [A], ops: [
+      buy('a', '2024-01-01', 10, 100),
+      { id: 'sp', seq: ++seq, type: 'split', assetId: 'a', date: '2024-02-01', ratio: 2 },
+      sell('a', '2024-09-01', 20, 60),
+    ] });
+    eq(r.sales[0].gain, 200); eq(r.positions[0].qty, 0);
+  });
+
+  t('Venta sin acciones suficientes genera aviso', () => {
+    const r = FIFO.compute({ assets: [A], ops: [buy('a', '2024-01-01', 5, 10), sell('a', '2024-02-01', 8, 12)] });
+    eq(r.warnings.length, 1); eq(r.sales[0].qty, 5); eq(r.sales[0].gain, 10);
+  });
+
+  t('Dividendo con retenciones', () => {
+    const r = FIFO.compute({ assets: [U], ops: [
+      { id: 'd1', seq: ++seq, type: 'dividend', assetId: 'u', date: '2024-05-01', amount: 110, withholding: 16.5, fx: 1.1, withholdingES: 14.25 },
+    ] });
+    const d = r.dividends[0];
+    eq(d.gross, 100); eq(d.whOrigin, 15); eq(d.net, 100 - 15 - 14.25);
+  });
+
+  t('Tramos 2025: 10.000 € → 1.980 €', () => { eq(FIFO.progressiveTax(10000, 2025), 1980); });
+  t('Tramos 2025 tramo alto (30 %)', () => {
+    eq(FIFO.progressiveTax(400000, 2025), 1140 + 44000 * 0.21 + 150000 * 0.23 + 100000 * 0.27 + 100000 * 0.30);
+  });
+  t('Tramos 2024 tramo alto (28 %)', () => {
+    eq(FIFO.progressiveTax(400000, 2024), 1140 + 44000 * 0.21 + 150000 * 0.23 + 100000 * 0.27 + 100000 * 0.28);
+  });
+
+  t('Compensación 25 % dividendos y arrastre a años siguientes', () => {
+    const result = {
+      sales: [{ year: 2024, gain: -1000, deferred: 0, computable: -1000 }, { year: 2025, gain: 800, deferred: 0, computable: 800 }],
+      dividends: [{ year: 2024, gross: 2000, fee: 0, whOrigin: 0, whES: 380 }],
+    };
+    const rep = FIFO.taxReport(result);
+    eq(rep[2024].compCurrent, 500, 'compensado con dividendos'); eq(rep[2024].base, 1500, 'base 2024');
+    eq(rep[2024].newCarry, 500, 'pendiente'); eq(rep[2025].compPrev, 500, 'aplicado en 2025');
+    eq(rep[2025].base, 300, 'base 2025');
+  });
+
+  t('Pérdidas caducan tras 4 años', () => {
+    const result = {
+      sales: [{ year: 2019, gain: -1000, deferred: 0, computable: -1000 }, { year: 2024, gain: 800, deferred: 0, computable: 800 }],
+      dividends: [],
+    };
+    const rep = FIFO.taxReport(result);
+    eq(rep[2023].pending.length, 0, 'sin pendientes en 2023'); eq(rep[2024].base, 800);
+  });
+
+  t('addMonths fin de mes', () => {
+    if (FIFO.addMonths('2024-12-31', 2) !== '2025-02-28') throw new Error(FIFO.addMonths('2024-12-31', 2));
+    if (FIFO.addMonths('2024-04-30', -2) !== '2024-02-29') throw new Error(FIFO.addMonths('2024-04-30', -2));
+  });
+
+  const F1 = { id: 'f1', ticker: 'MSCI', type: 'Fondo', currency: 'EUR' };
+  const F2 = { id: 'f2', ticker: 'MON', type: 'Fondo', currency: 'EUR' };
+  t('Traspaso entre fondos: no tributa y hereda coste y fechas', () => {
+    const r = FIFO.compute({ assets: [F1, F2], ops: [
+      buy('f1', '2025-01-10', 10, 10),                 // 100 €
+      buy('f1', '2025-03-10', 10, 12),                 // 120 €
+      { id: 'tr', seq: ++seq, type: 'transfer', assetId: 'f1', toAssetId: 'f2', date: '2025-06-01', dateIn: '2025-06-04', qty: 15, qtyIn: 3, amount: 210 },
+      sell('f2', '2025-09-01', 3, 80),                 // reembolso 240 €
+    ] });
+    eq(r.transfers.length, 1); eq(r.transfers[0].cost, 160, 'coste traspasado');
+    eq(r.sales.length, 1, 'solo el reembolso tributa');
+    eq(r.sales[0].cost, 160); eq(r.sales[0].gain, 80);
+    if (r.sales[0].matches[0].buyDate !== '2025-01-10') throw new Error('debe heredar la fecha original');
+    const p1 = r.positions.find((p) => p.assetId === 'f1');
+    eq(p1.qty, 5); eq(p1.cost, 60);
+  });
+  t('Cripto: comisión en especie y sin regla de 2 meses', () => {
+    const C = { id: 'c', ticker: 'BTC', type: 'Cripto', currency: 'EUR' };
+    const r = FIFO.compute({ assets: [C], ops: [
+      buy('c', '2025-01-01', 1, 1000, { feeQty: 0.001 }),
+      sell('c', '2025-02-01', 0.999, 900, { fee: 1 }),
+      buy('c', '2025-02-05', 1, 900),
+    ] });
+    eq(r.sales[0].cost, 1000); eq(r.sales[0].proceeds, 0.999 * 900 - 1); eq(r.sales[0].deferred, 0, 'sin diferir');
+    eq(r.positions[0].qty, 1);
+  });
+  t('Ajuste negativo (comisión de red) conserva el coste', () => {
+    const C = { id: 'c', ticker: 'XRP', type: 'Cripto', currency: 'EUR' };
+    const r = FIFO.compute({ assets: [C], ops: [
+      buy('c', '2025-01-01', 100, 2),
+      { id: 'aj', seq: ++seq, type: 'adjust', assetId: 'c', date: '2025-01-02', qty: -0.2 },
+    ] });
+    eq(r.positions[0].qty, 99.8); eq(r.positions[0].cost, 200);
+  });
+
+  t('CSV: números en formato español e inglés', () => {
+    eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
+    eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);
+  });
+  t('CSV: fechas', () => {
+    if (CSV.parseDate('05/01/2024') !== '2024-01-05') throw new Error(CSV.parseDate('05/01/2024'));
+    if (CSV.parseDate('2024-01-05') !== '2024-01-05') throw new Error('iso');
+    if (CSV.parseDate('45296') !== '2024-01-05') throw new Error('serie Excel ' + CSV.parseDate('45296'));
+  });
+  t('CSV: importación con cabeceras en español y coma decimal', () => {
+    const txt = 'Fecha;Ticker;Tipo;Cantidad;Precio;Divisa;Tipo de cambio;Comisión\n03/06/2024;SAN;Compra;1.000;4,10;EUR;;3,50\n15/07/2024;AAPL;Venta;4;230,50;USD;1,0890;1,00\n01/10/2024;KO;dividendo;;;USD;;';
+    const r = CSV.toOperations(txt);
+    eq(r.items.length, 2, 'filas válidas'); eq(r.errors.length, 1, 'errores');
+    eq(r.items[0].qty, 1000, 'mil acciones'); eq(r.items[0].price, 4.1); eq(r.items[0].fee, 3.5); eq(r.items[1].fx, 1.089);
+  });
+
+  document.getElementById('summary').innerHTML =
+    `<b class="${fail ? 'ko' : 'ok'}">${pass} correctos, ${fail} fallidos</b>`;
+  document.title = (fail ? '✘ ' : '✔ ') + document.title;
+  window.__TESTS__ = { pass, fail };
+})();
+</script>
+</body>
+</html>

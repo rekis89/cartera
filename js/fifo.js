@@ -1,0 +1,378 @@
+/*
+ * Motor FIFO y fiscalidad española (base del ahorro).
+ * Funciones puras: no tocan el DOM ni el almacenamiento, así se pueden probar aparte (tests.html).
+ *
+ * Convenciones:
+ *  - Importes de operación (precio, importe de dividendo, retención en origen) en la DIVISA DEL ACTIVO.
+ *  - Comisiones, impuestos/tasas y retención española SIEMPRE en euros.
+ *  - fx = unidades de divisa por 1 € (p. ej. 1,0850 USD por €). Para activos en EUR, fx = 1.
+ */
+(function (root) {
+  'use strict';
+
+  const EPS = 1e-9;
+
+  /** Suma n meses naturales a una fecha ISO (AAAA-MM-DD), ajustando fin de mes. */
+  function addMonths(iso, n) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1 + n, 1));
+    const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+    t.setUTCDate(Math.min(d, last));
+    return t.toISOString().slice(0, 10);
+  }
+
+  function sortOps(ops) {
+    return ops.slice().sort((a, b) =>
+      a.date < b.date ? -1 : a.date > b.date ? 1 : (a.seq || 0) - (b.seq || 0));
+  }
+
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
+  const toEur = (amount, fx) => amount / (fx > 0 ? fx : 1);
+
+  /** Tipos de activo cotizados en mercado secundario: les aplica la regla de los dos meses. */
+  const LISTED = new Set(['Acción', 'ETF', 'ETC', 'REIT/SOCIMI', 'Otro']);
+  const washApplies = (asset) => LISTED.has(asset.type || 'Acción');
+
+  /**
+   * Recorre todas las operaciones (todas las carteras, en orden cronológico) y devuelve posiciones,
+   * ventas (con su emparejamiento FIFO), dividendos, traspasos, avisos y la serie de capital invertido.
+   *
+   * Tipos de operación:
+   *  - buy / sell: compra / venta. feeQty = comisión cobrada en unidades del propio activo (cripto).
+   *  - dividend, split.
+   *  - transfer: traspaso entre fondos (art. 94 LIRPF). No tributa: las participaciones de destino
+   *    heredan el coste y las fechas de adquisición de las de origen. Campos: toAssetId, qtyIn, dateIn.
+   *  - adjust: ajuste de cantidad sin venta (comisiones de red, restos). qty negativo retira unidades
+   *    por FIFO manteniendo el coste en el resto; positivo añade unidades con coste `amount` (€).
+   *
+   * opts.washRule (por defecto true): regla de los dos meses (art. 33.5.f LIRPF), solo valores cotizados.
+   */
+  function compute(state, opts) {
+    opts = opts || {};
+    const washRuleOn = opts.washRule !== false;
+    const assets = new Map((state.assets || []).map((a) => [a.id, a]));
+    const sorted = sortOps(state.ops || []);
+
+    // Eventos: un traspaso genera salida (origen) y entrada (destino, quizá días después).
+    const events = [];
+    for (const op of sorted) {
+      if (op.type === 'transfer') {
+        events.push({ kind: 'xout', op, assetId: op.assetId, date: op.date, seq: op.seq || 0 });
+        if (op.toAssetId) events.push({ kind: 'xin', op, assetId: op.toAssetId, date: op.dateIn || op.date, seq: (op.seq || 0) + 0.5 });
+      } else events.push({ kind: op.type, op, assetId: op.assetId, date: op.date, seq: op.seq || 0 });
+    }
+    events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
+
+    const st = new Map(); // estado por activo
+    const S = (assetId) => {
+      if (!st.has(assetId)) {
+        const asset = assets.get(assetId) || { id: assetId, ticker: '?', name: 'Activo desconocido' };
+        const buys = sorted.filter((o) => o.assetId === assetId && o.type === 'buy');
+        st.set(assetId, {
+          asset, lots: [], pendingAdj: new Map(), washCap: new Map(buys.map((b) => [b.id, num(b.qty) - num(b.feeQty)])),
+          processed: new Set(), buys, events: [],
+          acc: { fees: 0, taxes: 0, realized: 0, deferred: 0, divGross: 0, divNet: 0, bought: 0, sold: 0 },
+        });
+      }
+      return st.get(assetId);
+    };
+    for (const a of assets.keys()) if (sorted.some((o) => o.assetId === a || o.toAssetId === a)) S(a);
+
+    const sales = [], dividends = [], transfers = [], warnings = [], costEvents = [];
+    const carry = new Map(); // traspaso -> lotes que salen del fondo de origen
+
+    /** Retira `qty` unidades por FIFO. Devuelve los trozos retirados con su coste. */
+    function takeFifo(s, qty) {
+      let remaining = qty;
+      const parts = [];
+      while (remaining > EPS && s.lots.length) {
+        const lot = s.lots[0];
+        const take = Math.min(lot.qty, remaining);
+        const f = take / lot.qty;
+        const part = { opId: lot.opId, date: lot.date, qty: take, cost: lot.cost * f, washAdj: lot.washAdj * f };
+        lot.cost -= part.cost; lot.washAdj -= part.washAdj; lot.qty -= take; remaining -= take;
+        parts.push(part);
+        if (lot.qty <= EPS) s.lots.shift();
+      }
+      return { parts, missing: remaining > EPS ? remaining : 0 };
+    }
+    /** Inserta un lote respetando el orden por fecha de adquisición (clave en traspasos). */
+    function insertLot(s, lot) {
+      let i = s.lots.length;
+      while (i > 0 && s.lots[i - 1].date > lot.date) i--;
+      s.lots.splice(i, 0, lot);
+    }
+
+    for (const ev of events) {
+      const op = ev.op;
+      const s = S(ev.assetId);
+      const asset = s.asset;
+      const fee = num(op.fee), tax = num(op.tax);
+      s.events.push(ev);
+
+      if (ev.kind === 'buy') {
+        const gross = toEur(num(op.qty) * num(op.price), op.fx);
+        const adj = s.pendingAdj.get(op.id) || 0;
+        const cost = gross + fee + tax + adj;
+        const qty = num(op.qty) - num(op.feeQty);
+        insertLot(s, { opId: op.id, date: op.date, qty, cost, washAdj: adj });
+        s.acc.fees += fee; s.acc.taxes += tax; s.acc.bought += gross + fee + tax;
+        costEvents.push({ date: op.date, seq: ev.seq, delta: cost });
+      } else if (ev.kind === 'sell') {
+        const { parts, missing: miss } = takeFifo(s, num(op.qty));
+        // Diferencias de redondeo (p. ej. comisión en especie redondeada por el exchange) no son un error
+        const missing = miss > Math.max(1e-8, num(op.qty) * 1e-4) ? miss : 0;
+        const soldQty = num(op.qty) - missing;
+        const costBasis = parts.reduce((t, p) => t + p.cost, 0);
+        if (missing) {
+          warnings.push({
+            type: 'oversell', opId: op.id, assetId: ev.assetId, date: op.date,
+            text: `Venta de ${fmtQ(op.qty)} ${asset.ticker} el ${op.date} pero solo había ${fmtQ(soldQty)} en cartera. Revisa que falte alguna compra, un traspaso o un split.`,
+          });
+        }
+        const gross = toEur(num(op.qty) * num(op.price), op.fx);
+        const ratio = op.qty > 0 ? soldQty / op.qty : 0;
+        const proceeds = (gross - fee - tax) * ratio;
+        const gain = proceeds - costBasis;
+        let deferred = 0;
+        const wash = [];
+
+        if (washRuleOn && washApplies(asset) && gain < -0.005 && soldQty > EPS) {
+          const lo = addMonths(op.date, -2), hi = addMonths(op.date, 2);
+          let need = soldQty;
+          for (const b of s.buys) {
+            if (need <= EPS) break;
+            if (b.date < lo || b.date > hi) continue;
+            let avail = s.washCap.get(b.id) || 0;
+            let lot = null;
+            if (s.processed.has(b.id)) {
+              lot = s.lots.find((l) => l.opId === b.id);
+              avail = Math.min(avail, lot ? lot.qty : 0);
+            }
+            const take = Math.min(avail, need);
+            if (take <= EPS) continue;
+            const share = -gain * (take / soldQty);
+            deferred += share;
+            s.washCap.set(b.id, (s.washCap.get(b.id) || 0) - take);
+            if (lot) { lot.cost += share; lot.washAdj += share; costEvents.push({ date: op.date, seq: ev.seq, delta: share }); }
+            else s.pendingAdj.set(b.id, (s.pendingAdj.get(b.id) || 0) + share);
+            wash.push({ buyOpId: b.id, buyDate: b.date, qty: take, amount: share });
+            need -= take;
+          }
+        }
+
+        s.acc.fees += fee; s.acc.taxes += tax; s.acc.sold += proceeds;
+        s.acc.realized += gain + deferred; s.acc.deferred += deferred;
+        costEvents.push({ date: op.date, seq: ev.seq, delta: -costBasis });
+        sales.push({
+          opId: op.id, assetId: ev.assetId, ticker: asset.ticker, name: asset.name, isin: asset.isin || '',
+          assetType: asset.type || 'Acción', date: op.date, year: +op.date.slice(0, 4), qty: soldQty,
+          gross: gross * ratio, fee, tax, proceeds, cost: costBasis,
+          gain, deferred, computable: gain + deferred,
+          matches: parts.map((p) => ({ buyOpId: p.opId, buyDate: p.date, qty: p.qty, cost: p.cost, washAdj: p.washAdj })),
+          wash,
+        });
+      } else if (ev.kind === 'xout') {
+        const { parts, missing } = takeFifo(s, num(op.qty));
+        if (missing) {
+          warnings.push({ type: 'oversell', opId: op.id, assetId: ev.assetId, date: op.date,
+            text: `Traspaso de ${fmtQ(op.qty)} participaciones de ${asset.ticker} el ${op.date} pero solo había ${fmtQ(num(op.qty) - missing)}.` });
+        }
+        carry.set(op.id, parts);
+        s.acc.fees += fee;
+        const cost = parts.reduce((t, p) => t + p.cost, 0);
+        const to = assets.get(op.toAssetId) || {};
+        transfers.push({ opId: op.id, date: op.date, dateIn: op.dateIn || op.date, fromId: ev.assetId, toId: op.toAssetId,
+          from: asset.ticker, to: to.ticker || '?', qtyOut: num(op.qty) - missing, qtyIn: num(op.qtyIn), cost,
+          value: num(op.amount), latent: num(op.amount) ? num(op.amount) - cost : null, parts });
+        if (!op.toAssetId) warnings.push({ type: 'transfer', opId: op.id, assetId: ev.assetId, date: op.date, text: `El traspaso de ${asset.ticker} del ${op.date} no tiene fondo de destino.` });
+      } else if (ev.kind === 'xin') {
+        const parts = carry.get(op.id);
+        if (!parts) {
+          warnings.push({ type: 'transfer', opId: op.id, assetId: ev.assetId, date: ev.date, text: `Entrada de traspaso en ${asset.ticker} el ${ev.date} anterior a su salida: revisa las fechas.` });
+          continue;
+        }
+        const outQty = parts.reduce((t, p) => t + p.qty, 0);
+        const inQty = num(op.qtyIn) || outQty;
+        const f = outQty > EPS ? inQty / outQty : 0;
+        for (const p of parts) insertLot(s, { opId: p.opId, date: p.date, qty: p.qty * f, cost: p.cost, washAdj: p.washAdj, via: op.id });
+      } else if (ev.kind === 'adjust') {
+        const q = num(op.qty);
+        if (q < 0) {
+          const { parts, missing } = takeFifo(s, -q);
+          const lost = parts.reduce((t, p) => t + p.cost, 0);
+          const rest = s.lots.reduce((t, l) => t + l.qty, 0);
+          if (rest > EPS) for (const l of s.lots) l.cost += lost * (l.qty / rest); // el coste no se pierde
+          else if (lost > 0.005) costEvents.push({ date: op.date, seq: ev.seq, delta: -lost });
+          if (missing > 1e-6) warnings.push({ type: 'oversell', opId: op.id, assetId: ev.assetId, date: op.date, text: `Ajuste de ${fmtQ(q)} ${asset.ticker} el ${op.date} mayor que lo que había en cartera.` });
+        } else if (q > 0) {
+          insertLot(s, { opId: op.id, date: op.date, qty: q, cost: num(op.amount), washAdj: 0 });
+          if (num(op.amount)) costEvents.push({ date: op.date, seq: ev.seq, delta: num(op.amount) });
+        }
+      } else if (ev.kind === 'dividend') {
+        const gross = toEur(num(op.amount), op.fx);
+        const whOrigin = toEur(num(op.withholding), op.fx);
+        const whES = num(op.withholdingES);
+        const net = gross - whOrigin - whES - fee;
+        s.acc.divGross += gross; s.acc.divNet += net; s.acc.fees += fee;
+        dividends.push({
+          opId: op.id, assetId: ev.assetId, ticker: asset.ticker, name: asset.name, isin: asset.isin || '',
+          date: op.date, year: +op.date.slice(0, 4), gross, whOrigin, whES, fee, net,
+          foreign: whOrigin > 0 || (asset.currency && asset.currency !== 'EUR'),
+        });
+      } else if (ev.kind === 'split') {
+        const r = num(op.ratio);
+        if (r > 0) {
+          for (const l of s.lots) l.qty *= r;
+          for (const b of s.buys) if (s.processed.has(b.id)) s.washCap.set(b.id, (s.washCap.get(b.id) || 0) * r);
+        }
+      }
+      if (ev.kind !== 'xin') s.processed.add(op.id);
+    }
+
+    const positions = [];
+    for (const [assetId, s] of st) {
+      if (!s.events.length) continue;
+      const asset = s.asset;
+      const qty = s.lots.reduce((t, l) => t + l.qty, 0);
+      const cost = s.lots.reduce((t, l) => t + l.cost, 0);
+      const open = qty > (asset.type === 'Cripto' ? 1e-9 : 1e-6); // restos de redondeo = cerrada
+      const price = num(asset.price);
+      const fxNow = asset.currency && asset.currency !== 'EUR'
+        ? num((opts.fxRates || {})[asset.currency]) || num(asset.fxNow) || 0
+        : 1;
+      const hasPrice = price > 0 && fxNow > 0;
+      const value = hasPrice ? toEur(qty * price, fxNow) : null;
+      positions.push({
+        assetId, asset, qty: open ? qty : 0, cost: open ? cost : 0,
+        avgCost: open ? cost / qty : 0,
+        lots: s.lots.filter((l) => l.qty > EPS).map((l) => ({ ...l, unit: l.cost / l.qty })),
+        value: open ? value : 0,
+        unrealized: open && hasPrice ? value - cost : null,
+        ...s.acc,
+        open,
+        firstDate: s.events[0].date,
+        lastDate: s.events[s.events.length - 1].date,
+        opsCount: s.events.length,
+      });
+    }
+
+    // Serie de capital invertido (coste de las posiciones abiertas) a lo largo del tiempo.
+    costEvents.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
+    const invested = [];
+    let run = 0;
+    for (const e of costEvents) {
+      run += e.delta;
+      if (invested.length && invested[invested.length - 1].date === e.date) invested[invested.length - 1].value = run;
+      else invested.push({ date: e.date, value: run });
+    }
+
+    return { positions, sales, dividends, transfers, warnings, invested };
+  }
+
+  function fmtQ(q) {
+    return (Math.round(q * 1e6) / 1e6).toLocaleString('es-ES');
+  }
+
+  /* ---------------- Fiscalidad: base imponible del ahorro ---------------- */
+
+  /** Tramos de la base del ahorro (estatal + autonómico) por ejercicio. */
+  function brackets(year) {
+    if (year >= 2025) return [[6000, 0.19], [50000, 0.21], [200000, 0.23], [300000, 0.27], [Infinity, 0.30]];
+    if (year >= 2023) return [[6000, 0.19], [50000, 0.21], [200000, 0.23], [300000, 0.27], [Infinity, 0.28]];
+    if (year >= 2021) return [[6000, 0.19], [50000, 0.21], [200000, 0.23], [Infinity, 0.26]];
+    return [[6000, 0.19], [50000, 0.21], [Infinity, 0.23]];
+  }
+
+  function progressiveTax(base, year) {
+    if (base <= 0) return 0;
+    let prev = 0, tax = 0;
+    for (const [limit, rate] of brackets(year)) {
+      if (base <= prev) break;
+      tax += (Math.min(base, limit) - prev) * rate;
+      prev = limit;
+    }
+    return tax;
+  }
+
+  /**
+   * Estimación anual. Integra y compensa según art. 49 LIRPF:
+   *  - Ganancias/pérdidas patrimoniales (G) y rendimientos del capital mobiliario (R) por separado.
+   *  - Saldo negativo de G compensa hasta el 25 % de R del mismo año.
+   *  - El resto se arrastra 4 años: primero contra G, después contra R (mismo límite del 25 %).
+   */
+  function taxReport(result, opts) {
+    opts = opts || {};
+    const years = new Set();
+    result.sales.forEach((s) => years.add(s.year));
+    result.dividends.forEach((d) => years.add(d.year));
+    if (opts.untilYear) years.add(opts.untilYear);
+    const sorted = [...years].sort((a, b) => a - b);
+    if (sorted.length) for (let y = sorted[0]; y <= sorted[sorted.length - 1]; y++) years.add(y);
+    const all = [...years].sort((a, b) => a - b);
+
+    const carries = []; // {year, amount}
+    const out = {};
+    for (const y of all) {
+      const ys = result.sales.filter((s) => s.year === y);
+      const yd = result.dividends.filter((d) => d.year === y);
+      const gainsRaw = ys.reduce((s, x) => s + x.gain, 0);
+      const deferred = ys.reduce((s, x) => s + x.deferred, 0);
+      const gains = ys.reduce((s, x) => s + Math.max(0, x.computable), 0);
+      const losses = ys.reduce((s, x) => s + Math.min(0, x.computable), 0);
+      const divGross = yd.reduce((s, x) => s + x.gross, 0);
+      const divFees = yd.reduce((s, x) => s + x.fee, 0);
+      const whOrigin = yd.reduce((s, x) => s + x.whOrigin, 0);
+      const whES = yd.reduce((s, x) => s + x.whES, 0);
+      const foreignGross = yd.filter((x) => x.whOrigin > 0).reduce((s, x) => s + x.gross, 0);
+
+      let G = gains + losses;
+      let R = Math.max(0, divGross - divFees);
+      const limitR = 0.25 * R;
+      let usedR = 0;
+      let compCurrent = 0;
+
+      // 1) Pérdidas del propio año contra el 25 % de los dividendos
+      if (G < 0) {
+        compCurrent = Math.min(-G, limitR);
+        R -= compCurrent; G += compCurrent; usedR += compCurrent;
+      }
+      // 2) Pérdidas de años anteriores (máx. 4 años)
+      const expired = [];
+      let compPrev = 0;
+      for (const c of carries) {
+        if (c.amount <= 0.005) continue;
+        if (y - c.year > 4) { expired.push({ ...c }); c.amount = 0; continue; }
+        if (G > 0) { const u = Math.min(c.amount, G); G -= u; c.amount -= u; compPrev += u; }
+        if (c.amount > 0 && R > 0) {
+          const u = Math.min(c.amount, limitR - usedR, R);
+          if (u > 0) { R -= u; c.amount -= u; usedR += u; compPrev += u; }
+        }
+      }
+      // 3) Lo que quede negativo se arrastra
+      let newCarry = 0;
+      if (G < 0) { newCarry = -G; carries.push({ year: y, amount: -G }); G = 0; }
+
+      const base = G + R;
+      const cuota = progressiveTax(base, y);
+      const avgRate = base > 0 ? cuota / base : 0;
+      const ddi = Math.min(whOrigin, foreignGross * avgRate);
+      const pending = carries.filter((c) => c.amount > 0.005 && y - c.year < 4)
+        .map((c) => ({ year: c.year, amount: c.amount, expires: c.year + 4 }));
+
+      out[y] = {
+        year: y, salesCount: ys.length, divCount: yd.length,
+        gainsRaw, deferred, gains, losses, netGains: gains + losses,
+        divGross, divFees, whOrigin, whES, compCurrent, compPrev, newCarry,
+        expired, pending, base, cuota, avgRate, ddi,
+        result: cuota - whES - ddi,
+        brackets: brackets(y),
+      };
+    }
+    return out;
+  }
+
+  const api = { compute, washApplies, taxReport, progressiveTax, brackets, addMonths, sortOps, toEur };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.FIFO = api;
+})(typeof window !== 'undefined' ? window : globalThis);

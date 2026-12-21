@@ -1,0 +1,150 @@
+/*
+ * Gráficos SVG ligeros, sin dependencias. Colores por rol mediante variables CSS (ver styles.css).
+ */
+(function (root) {
+  'use strict';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  let tip;
+  function tooltip() {
+    if (!tip) { tip = document.createElement('div'); tip.className = 'chart-tip'; document.body.appendChild(tip); }
+    return tip;
+  }
+  function showTip(html, x, y) {
+    const t = tooltip();
+    t.innerHTML = html; t.style.display = 'block';
+    const w = t.offsetWidth, h = t.offsetHeight;
+    let left = x + 14, top = y - h - 10;
+    if (left + w > window.innerWidth - 8) left = x - w - 14;
+    if (top < 8) top = y + 16;
+    t.style.left = left + 'px'; t.style.top = top + 'px';
+  }
+  function hideTip() { if (tip) tip.style.display = 'none'; }
+
+  function el(name, attrs, parent) {
+    const e = document.createElementNS(NS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function niceTicks(min, max, count) {
+    if (min === max) { max = min + 1; }
+    const span = max - min;
+    const step0 = Math.pow(10, Math.floor(Math.log10(span / count)));
+    const err = (span / count) / step0;
+    const step = step0 * (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1);
+    const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+    const ticks = [];
+    for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Math.round(v / step) * step);
+    return ticks;
+  }
+
+  const short = (v) => {
+    const a = Math.abs(v);
+    if (a >= 1e6) return (v / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' M€';
+    if (a >= 1e3) return (v / 1e3).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' k€';
+    return v.toLocaleString('es-ES', { maximumFractionDigits: 0 }) + ' €';
+  };
+
+  /** Barras verticales con polaridad (positivo azul / negativo rojo), una por categoría. */
+  function bars(container, data, opts) {
+    opts = opts || {};
+    container.innerHTML = '';
+    if (!data.length) { container.innerHTML = `<div class="chart-empty">${opts.empty || 'Sin datos todavía'}</div>`; return; }
+    const W = container.clientWidth || 520, H = opts.height || 220;
+    const m = { t: 18, r: 8, b: 26, l: 52 };
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': opts.label || '' }, container);
+    const vals = data.map((d) => d.value);
+    const ticks = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 4);
+    const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+    const y = (v) => m.t + (H - m.t - m.b) * (1 - (v - y0) / (y1 - y0));
+    for (const t of ticks) {
+      el('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), class: t === 0 ? 'axis' : 'grid' }, svg);
+      const tx = el('text', { x: m.l - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'tick' }, svg); tx.textContent = short(t);
+    }
+    const band = (W - m.l - m.r) / data.length;
+    const bw = Math.min(56, band * 0.6);
+    data.forEach((d, i) => {
+      const cx = m.l + band * i + band / 2;
+      const top = y(Math.max(0, d.value)), bot = y(Math.min(0, d.value));
+      const h = Math.max(1, bot - top);
+      const r = Math.min(4, h / 2, bw / 2);
+      const x = cx - bw / 2;
+      // Extremo de datos redondeado, anclado a la línea base
+      const p = d.value >= 0
+        ? `M${x},${bot} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${bot} Z`
+        : `M${x},${top} V${bot - r} Q${x},${bot} ${x + r},${bot} H${x + bw - r} Q${x + bw},${bot} ${x + bw},${bot - r} V${top} Z`;
+      el('path', { d: p, class: d.value >= 0 ? 'bar-pos' : 'bar-neg' }, svg);
+      const lab = el('text', { x: cx, y: H - 8, 'text-anchor': 'middle', class: 'tick' }, svg); lab.textContent = d.label;
+      if (data.length <= 8) {
+        const vl = el('text', { x: cx, y: d.value >= 0 ? top - 5 : bot + 13, 'text-anchor': 'middle', class: 'val money' }, svg);
+        vl.textContent = short(d.value);
+      }
+      const hit = el('rect', { x: m.l + band * i, y: m.t, width: band, height: H - m.t - m.b, fill: 'transparent', class: 'hit' }, svg);
+      hit.addEventListener('mousemove', (e) => showTip(opts.tip ? opts.tip(d) : `<b>${d.label}</b><br>${short(d.value)}`, e.clientX, e.clientY));
+      hit.addEventListener('mouseleave', hideTip);
+      if (opts.onClick) { hit.style.cursor = 'pointer'; hit.addEventListener('click', () => opts.onClick(d)); }
+    });
+  }
+
+  /** Área escalonada para una serie temporal (capital invertido), con cruceta y tooltip. */
+  function area(container, series, opts) {
+    opts = opts || {};
+    container.innerHTML = '';
+    if (series.length < 2) { container.innerHTML = `<div class="chart-empty">${opts.empty || 'Añade operaciones para ver la evolución'}</div>`; return; }
+    const W = container.clientWidth || 520, H = opts.height || 220;
+    const m = { t: 14, r: 12, b: 26, l: 52 };
+    const today = new Date().toISOString().slice(0, 10);
+    const pts = series.slice();
+    if (pts[pts.length - 1].date < today) pts.push({ date: today, value: pts[pts.length - 1].value, synthetic: true });
+    const t = (d) => Date.parse(d + 'T00:00:00Z');
+    const t0 = t(pts[0].date), t1 = t(pts[pts.length - 1].date) || t0 + 1;
+    const ticks = niceTicks(Math.min(0, ...pts.map((p) => p.value)), Math.max(...pts.map((p) => p.value)), 4);
+    const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+    const x = (d) => m.l + (W - m.l - m.r) * ((t(d) - t0) / (t1 - t0 || 1));
+    const y = (v) => m.t + (H - m.t - m.b) * (1 - (v - y0) / (y1 - y0));
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': opts.label || '' }, container);
+    const defs = el('defs', {}, svg);
+    const g = el('linearGradient', { id: 'areaGrad', x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
+    el('stop', { offset: '0%', 'stop-color': 'var(--series-1)', 'stop-opacity': 0.28 }, g);
+    el('stop', { offset: '100%', 'stop-color': 'var(--series-1)', 'stop-opacity': 0 }, g);
+    for (const tk of ticks) {
+      el('line', { x1: m.l, x2: W - m.r, y1: y(tk), y2: y(tk), class: tk === 0 ? 'axis' : 'grid' }, svg);
+      const tx = el('text', { x: m.l - 8, y: y(tk) + 4, 'text-anchor': 'end', class: 'tick' }, svg); tx.textContent = short(tk);
+    }
+    // Etiquetas de años en el eje X
+    const yStart = +pts[0].date.slice(0, 4), yEnd = +pts[pts.length - 1].date.slice(0, 4);
+    const stepY = Math.max(1, Math.ceil((yEnd - yStart + 1) / 6));
+    for (let yr = yStart; yr <= yEnd; yr += stepY) {
+      const d = `${yr}-01-01`;
+      const xx = d < pts[0].date ? m.l : x(d);
+      const tx = el('text', { x: xx, y: H - 8, 'text-anchor': 'start', class: 'tick' }, svg); tx.textContent = yr;
+    }
+    let line = `M${x(pts[0].date)},${y(pts[0].value)}`;
+    for (let i = 1; i < pts.length; i++) line += ` H${x(pts[i].date)} V${y(pts[i].value)}`;
+    const fill = `${line} V${y(Math.max(0, y0))} H${x(pts[0].date)} Z`;
+    el('path', { d: fill, fill: 'url(#areaGrad)' }, svg);
+    el('path', { d: line, class: 'line-1' }, svg);
+    const cross = el('line', { y1: m.t, y2: H - m.b, class: 'crosshair', style: 'display:none' }, svg);
+    const dot = el('circle', { r: 5, class: 'dot-1', style: 'display:none' }, svg);
+    const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }, svg);
+    hit.addEventListener('mousemove', (e) => {
+      const rect = svg.getBoundingClientRect();
+      const px = (e.clientX - rect.left) * (W / rect.width);
+      const tt = t0 + ((px - m.l) / (W - m.l - m.r)) * (t1 - t0);
+      let p = pts[0];
+      for (const q of pts) { if (t(q.date) <= tt) p = q; else break; }
+      const cx = Math.max(m.l, Math.min(W - m.r, px));
+      cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
+      dot.setAttribute('cx', cx); dot.setAttribute('cy', y(p.value)); dot.style.display = '';
+      const date = new Date(tt).toISOString().slice(0, 10);
+      showTip(`<span class="muted">${fmtDate(date)}</span><br><b>${short(p.value)}</b> invertidos`, e.clientX, e.clientY);
+    });
+    hit.addEventListener('mouseleave', () => { hideTip(); cross.style.display = 'none'; dot.style.display = 'none'; });
+  }
+
+  function fmtDate(d) { const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y}`; }
+
+  root.Charts = { bars, area, hideTip };
+})(window);

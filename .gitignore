@@ -1,0 +1,8 @@
+datos/
+*.csv
+!plantilla*.csv
+*.cartera
+*.json.enc
+.claude/
+*.xlsx
+*.vault.json

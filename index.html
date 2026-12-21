@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b0d12">
+<title>Cartera FIFO</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c8cff'/%3E%3Cstop offset='1' stop-color='%232dd4bf'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M7 22l6-7 5 4 7-9' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<!-- =================== PANTALLA DE BLOQUEO =================== -->
+<section id="lock" class="lock">
+  <div class="lock-card">
+    <div class="brand brand-lg"><span class="logo"></span><span>Cartera <b>FIFO</b></span></div>
+    <p class="lock-sub">Tu inventario de inversiones con cálculo FIFO para la Renta. Cifrado en tu navegador.</p>
+
+    <form id="unlockForm" class="stack hidden">
+      <label class="field"><span>Contraseña</span>
+        <input type="password" id="unlockPass" autocomplete="current-password" required autofocus></label>
+      <button class="btn primary block" type="submit">Desbloquear</button>
+      <p class="err" id="unlockErr"></p>
+      <button type="button" class="link" id="forgotBtn">¿Empezar de cero en este navegador?</button>
+    </form>
+
+    <form id="createForm" class="stack hidden">
+      <label class="field"><span>Crea una contraseña</span>
+        <input type="password" id="newPass" autocomplete="new-password" minlength="8" required></label>
+      <label class="field"><span>Repítela</span>
+        <input type="password" id="newPass2" autocomplete="new-password" minlength="8" required></label>
+      <p class="hint">Mínimo 8 caracteres. <b>No se puede recuperar</b>: si la olvidas, tus datos cifrados no se pueden abrir.</p>
+      <button class="btn primary block" type="submit">Crear mi cartera</button>
+      <p class="err" id="createErr"></p>
+      <div class="divider"><span>o</span></div>
+      <div class="row gap">
+        <button type="button" class="btn ghost grow" id="restoreFileBtn">Restaurar copia</button>
+        <button type="button" class="btn ghost grow" id="restoreGhBtn">Desde GitHub</button>
+      </div>
+      <button type="button" class="btn ghost block" id="demoBtn">Probar con datos de ejemplo</button>
+    </form>
+
+    <form id="ghRestoreForm" class="stack hidden">
+      <p class="hint">Descarga tu cartera cifrada desde tu repositorio privado de GitHub.</p>
+      <div class="grid2">
+        <label class="field"><span>Usuario/organización</span><input id="ghrOwner" required></label>
+        <label class="field"><span>Repositorio</span><input id="ghrRepo" required></label>
+      </div>
+      <label class="field"><span>Ruta del fichero</span><input id="ghrPath" value="cartera.vault.json" required></label>
+      <label class="field"><span>Token de GitHub</span><input id="ghrToken" type="password" required></label>
+      <label class="field"><span>Contraseña de la cartera</span><input id="ghrPass" type="password" required></label>
+      <button class="btn primary block" type="submit">Descargar y abrir</button>
+      <p class="err" id="ghrErr"></p>
+      <button type="button" class="link" data-back>← Volver</button>
+    </form>
+
+    <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+    <p class="lock-foot">🔒 AES-256 · Nada sale de tu dispositivo sin cifrar</p>
+  </div>
+</section>
+
+<!-- =================== APLICACIÓN =================== -->
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo"></span><span>Cartera <b>FIFO</b></span></div>
+    <nav class="nav" id="nav">
+      <a href="#resumen" data-view="resumen"><i class="ic ic-home"></i><span>Resumen</span></a>
+      <a href="#posiciones" data-view="posiciones"><i class="ic ic-pie"></i><span>Posiciones</span></a>
+      <a href="#operaciones" data-view="operaciones"><i class="ic ic-list"></i><span>Operaciones</span></a>
+      <a href="#fiscal" data-view="fiscal"><i class="ic ic-doc"></i><span>Fiscalidad</span></a>
+      <a href="#activos" data-view="activos"><i class="ic ic-star"></i><span>Activos</span></a>
+      <a href="#ajustes" data-view="ajustes"><i class="ic ic-gear"></i><span>Ajustes</span></a>
+    </nav>
+    <div class="side-foot">
+      <div id="syncBadge" class="sync-badge"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="viewTitle">Resumen</h1>
+      <div class="top-actions">
+        <button class="icon-btn" id="privacyBtn" title="Ocultar importes"><i class="ic ic-eye"></i></button>
+        <button class="icon-btn" id="themeBtn" title="Cambiar tema"><i class="ic ic-moon"></i></button>
+        <button class="icon-btn" id="lockBtn" title="Bloquear"><i class="ic ic-lock"></i></button>
+        <button class="btn primary" id="addOpBtn"><i class="ic ic-plus"></i><span>Operación</span></button>
+      </div>
+    </header>
+    <div id="demoBanner" class="banner hidden">Estás en <b>modo demo</b>: nada se guarda. <button class="link" id="exitDemo">Salir y crear mi cartera</button></div>
+    <div id="view" class="view"></div>
+  </main>
+</div>
+
+<!-- =================== MODALES =================== -->
+<dialog id="opDialog" class="modal">
+  <form method="dialog" id="opForm" class="modal-body">
+    <header class="modal-head"><h2 id="opTitle">Nueva operación</h2><button class="icon-btn" value="cancel" formnovalidate>✕</button></header>
+    <div class="seg" id="opType">
+      <button type="button" data-type="buy">Compra</button>
+      <button type="button" data-type="sell">Venta</button>
+      <button type="button" data-type="dividend">Dividendo</button>
+      <button type="button" data-type="split">Split</button>
+      <button type="button" data-type="transfer" title="Traspaso entre fondos de inversión">Traspaso</button>
+      <button type="button" data-type="adjust" title="Comisión de red, restos, correcciones de cantidad">Ajuste</button>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Fecha</span><input type="date" name="date" required></label>
+      <label class="field"><span>Activo</span>
+        <div class="row gap-s"><select name="assetId" required class="grow"></select>
+        <button type="button" class="btn ghost sm" id="opNewAsset" title="Nuevo activo">＋</button></div></label>
+    </div>
+    <div class="grid2" data-for="buy sell">
+      <label class="field"><span>Cantidad</span><input name="qty" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Precio por acción <em class="cur"></em></span><input name="price" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="grid2" data-for="dividend">
+      <label class="field"><span>Importe bruto <em class="cur"></em></span><input name="amount" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Retención en origen <em class="cur"></em></span><input name="withholding" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="grid2" data-for="dividend">
+      <label class="field"><span>Retención España (€)</span><input name="withholdingES" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Nº acciones (opcional)</span><input name="dqty" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="grid2" data-for="buy sell">
+      <label class="field"><span>Comisión en unidades <em>(cripto, opcional)</em></span><input name="feeQty" inputmode="decimal" autocomplete="off" placeholder="p. ej. 0,00001"></label>
+      <span></span>
+    </div>
+    <div class="grid2" data-for="transfer">
+      <label class="field"><span>Participaciones que salen</span><input name="tqty" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Valor del traspaso (€) <em>(informativo)</em></span><input name="tamount" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div class="grid3" data-for="transfer">
+      <label class="field"><span>Fondo de destino</span><select name="toAssetId"></select></label>
+      <label class="field"><span>Participaciones recibidas</span><input name="tqtyIn" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Fecha de entrada</span><input type="date" name="tdateIn"></label>
+    </div>
+    <div class="grid2" data-for="adjust">
+      <label class="field"><span>Cantidad (+ suma, − resta)</span><input name="aqty" inputmode="decimal" autocomplete="off" placeholder="-0,0002"></label>
+      <label class="field"><span>Coste asignado (€) <em>(solo si suma)</em></span><input name="aamount" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <div data-for="split">
+      <label class="field"><span>Acciones nuevas por cada antigua</span><input name="ratio" inputmode="decimal" placeholder="4 = split 4x1 · 0,1 = contrasplit 1x10"></label>
+    </div>
+    <div class="grid2" data-for="buy sell dividend" id="fxRow">
+      <label class="field"><span>Tipo de cambio <em>(<span class="cur-name">USD</span> por 1 €)</em></span>
+        <div class="row gap-s"><input name="fx" inputmode="decimal" class="grow" autocomplete="off">
+        <button type="button" class="btn ghost sm" id="fxFetch" title="Tipo oficial del BCE para esa fecha">BCE</button></div></label>
+      <span></span>
+    </div>
+    <div class="grid2" data-for="buy sell dividend">
+      <label class="field"><span>Comisión (€)</span><input name="fee" inputmode="decimal" autocomplete="off"></label>
+      <label class="field" data-for="buy sell"><span>Impuestos / tasas (€)</span><input name="tax" inputmode="decimal" placeholder="Tasa Tobin, FTT…" autocomplete="off"></label>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Bróker</span><input name="broker" list="brokerList" autocomplete="off"></label>
+      <label class="field"><span>Notas</span><input name="notes" autocomplete="off"></label>
+    </div>
+    <datalist id="brokerList"></datalist>
+    <div class="preview" id="opPreview"></div>
+    <footer class="modal-foot">
+      <button type="button" class="btn danger ghost hidden" id="opDelete">Eliminar</button>
+      <span class="grow"></span>
+      <button class="btn ghost" value="cancel" formnovalidate>Cancelar</button>
+      <button class="btn primary" value="ok" id="opSave">Guardar</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="assetDialog" class="modal">
+  <form method="dialog" id="assetForm" class="modal-body">
+    <header class="modal-head"><h2 id="assetTitle">Nuevo activo</h2><button class="icon-btn" value="cancel" formnovalidate>✕</button></header>
+    <div class="grid2">
+      <label class="field"><span>Ticker</span><input name="ticker" required autocomplete="off" style="text-transform:uppercase"></label>
+      <label class="field"><span>Nombre</span><input name="name" autocomplete="off"></label>
+    </div>
+    <div class="grid3">
+      <label class="field"><span>ISIN</span><input name="isin" autocomplete="off" style="text-transform:uppercase" maxlength="12"></label>
+      <label class="field"><span>Tipo</span>
+        <select name="type"><option>Acción</option><option>ETF</option><option>ETC</option><option>Fondo</option><option>Cripto</option><option>REIT/SOCIMI</option><option>Otro</option></select></label>
+      <label class="field"><span>Divisa</span>
+        <select name="currency"><option>EUR</option><option>USD</option><option>GBP</option><option>CHF</option><option>CAD</option><option>DKK</option><option>SEK</option><option>NOK</option><option>JPY</option><option>HKD</option><option>AUD</option></select></label>
+    </div>
+    <div class="grid3">
+      <label class="field"><span>Precio actual <em class="cur"></em></span><input name="price" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Precio objetivo</span><input name="target" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Sector / tema</span><input name="sector" autocomplete="off"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="watch"> Lo sigo (lista de seguimiento)</label>
+    <label class="field"><span>Notas / tesis de inversión</span><textarea name="notes" rows="3"></textarea></label>
+    <footer class="modal-foot">
+      <button type="button" class="btn danger ghost hidden" id="assetDelete">Eliminar</button>
+      <span class="grow"></span>
+      <button class="btn ghost" value="cancel" formnovalidate>Cancelar</button>
+      <button class="btn primary" value="ok">Guardar</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="genericDialog" class="modal">
+  <div class="modal-body" id="genericBody"></div>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script src="js/fifo.js"></script>
+<script src="js/vault.js"></script>
+<script src="js/csv.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
