@@ -13,7 +13,7 @@
   const S = {
     session: null, data: null, demo: false, result: null, tax: null, lastVault: null, ghSha: null,
     access: null, accessCfg: null, syncing: false,
-    ui: { opsFilter: { q: '', asset: '', type: '', year: '' }, showClosed: false, taxYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
+    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
   };
 
   /* ---------------- Utilidades de formato ---------------- */
@@ -790,38 +790,110 @@
     return `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Activo</th><th>Tipo</th><th class="num">Detalle</th><th class="num hide-m">Gastos</th><th class="num">Importe €</th><th class="num">Resultado</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
-  function viewOperaciones() {
-    const f = S.ui.opsFilter;
-    const years = [...new Set(S.data.ops.map((o) => o.date.slice(0, 4)))].sort().reverse();
-    let ops = FIFO.sortOps(S.data.ops).reverse();
-    if (f.asset) ops = ops.filter((o) => o.assetId === f.asset);
-    if (f.type) ops = ops.filter((o) => o.type === f.type);
-    if (f.year) ops = ops.filter((o) => o.date.startsWith(f.year));
-    if (f.q) {
-      const q = f.q.toLowerCase();
-      ops = ops.filter((o) => { const a = assetById(o.assetId) || {}; return [a.ticker, a.name, a.isin, o.broker, o.notes].join(' ').toLowerCase().includes(q); });
-    }
+  /** Filtros de selección múltiple: {clave: {todos, varios, opciones: [[valor, etiqueta, detalle]]}} */
+  function opsFilterDefs() {
+    const count = (fn) => { const m = {}; S.data.ops.forEach((o) => new Set(fn(o)).forEach((k) => { if (k) m[k] = (m[k] || 0) + 1; })); return m; };
+    const nA = count((o) => [o.assetId, o.toAssetId]), nT = count((o) => [o.type]), nY = count((o) => [o.date.slice(0, 4)]);
     const assets = S.data.assets.slice().sort((a, b) => a.ticker.localeCompare(b.ticker));
+    return {
+      asset: { all: 'Activos', many: 'activos', search: true, options: assets.map((a) => [a.id, a.ticker, a.name && a.name !== a.ticker ? a.name : '', nA[a.id] || 0]) },
+      type: { all: 'Tipos', many: 'tipos', options: Object.entries(TYPE_LABEL).filter(([k]) => nT[k]).map(([k, v]) => [k, v, '', nT[k]]) },
+      year: { all: 'Años', many: 'años', options: Object.keys(nY).sort().reverse().map((y) => [y, y, '', nY[y]]) },
+    };
+  }
+
+  function filteredOps() {
+    const f = S.ui.opsFilter, q = f.q.trim().toLowerCase();
+    return FIFO.sortOps(S.data.ops).reverse().filter((o) => {
+      if (f.asset.length && !f.asset.includes(o.assetId) && !f.asset.includes(o.toAssetId)) return false; // los traspasos salen por origen y por destino
+      if (f.type.length && !f.type.includes(o.type)) return false;
+      if (f.year.length && !f.year.includes(o.date.slice(0, 4))) return false;
+      if (!q) return true;
+      const a = assetById(o.assetId) || {}, to = assetById(o.toAssetId) || {};
+      return [a.ticker, a.name, a.isin, to.ticker, to.name, to.isin, o.broker, o.notes].join(' ').toLowerCase().includes(q);
+    });
+  }
+
+  function multiLabel(def, sel) {
+    if (!sel.length) return def.all;
+    const names = def.options.filter(([v]) => sel.includes(v)).map(([, l]) => l);
+    return names.length === 1 ? names[0] : `${names.length} ${def.many}`;
+  }
+
+  function multiSelect(key, def) {
+    const sel = S.ui.opsFilter[key];
+    return `<div class="multi" data-multi="${key}">
+      <button type="button" class="multi-btn ${sel.length ? 'on' : ''}" aria-haspopup="true" aria-expanded="false"><span>${esc(multiLabel(def, sel))}</span></button>
+      <div class="multi-panel hidden">
+        ${def.search ? '<input type="search" class="multi-q" placeholder="Buscar activo…" aria-label="Buscar activo">' : ''}
+        <div class="multi-list">${def.options.map(([v, l, sub, n]) => `<label class="multi-opt" data-text="${esc((l + ' ' + sub).toLowerCase())}">
+          <input type="checkbox" value="${esc(v)}" ${sel.includes(v) ? 'checked' : ''}><span class="multi-name"><b>${esc(l)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><span class="faint small">${n}</span></label>`).join('')}
+          <p class="multi-none faint small hidden">Sin resultados</p></div>
+        <div class="multi-foot"><button type="button" class="link" data-clear>Quitar selección</button><button type="button" class="btn primary sm" data-close>Listo</button></div>
+      </div>
+    </div>`;
+  }
+  function closeMulti() {
+    $$('.multi-panel:not(.hidden)').forEach((p) => { p.classList.add('hidden'); $('.multi-btn', p.parentElement).setAttribute('aria-expanded', 'false'); });
+  }
+
+  const opsCountText = (n) => `${n} ${n === 1 ? 'operación' : 'operaciones'}`;
+  function viewOperaciones() {
+    const f = S.ui.opsFilter, defs = opsFilterDefs();
+    for (const k of Object.keys(defs)) f[k] = f[k].filter((v) => defs[k].options.some(([o]) => o === v)); // activos ya borrados
+    const ops = filteredOps();
     return `<div class="card">
       <div class="toolbar">
         <input type="search" id="fQ" placeholder="Buscar ticker, nombre, notas…" value="${esc(f.q)}">
-        <select id="fAsset"><option value="">Todos los activos</option>${assets.map((a) => `<option value="${a.id}" ${f.asset === a.id ? 'selected' : ''}>${esc(a.ticker)}</option>`).join('')}</select>
-        <select id="fType"><option value="">Todos los tipos</option>${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}" ${f.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-        <select id="fYear"><option value="">Todos los años</option>${years.map((y) => `<option ${f.year === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        ${Object.entries(defs).map(([k, d]) => multiSelect(k, d)).join('')}
+        <button type="button" class="link" id="fClear">Limpiar filtros</button>
         <span class="grow"></span>
-        <span class="faint small">${ops.length} operaciones</span>
+        <span class="faint small" id="opsCount">${opsCountText(ops.length)}</span>
         <button class="btn ghost sm" data-act="import">Importar CSV</button>
       </div>
-      ${opsTable(ops, false)}
+      <div id="opsList">${opsTable(ops, false)}</div>
     </div>`;
   }
   afterRender.operaciones = () => {
-    const f = S.ui.opsFilter;
-    const q = $('#fQ');
-    q.addEventListener('input', () => { f.q = q.value; const pos = q.selectionStart; render(); const n = $('#fQ'); n.focus(); n.setSelectionRange(pos, pos); });
-    $('#fAsset').addEventListener('change', (e) => { f.asset = e.target.value; render(); });
-    $('#fType').addEventListener('change', (e) => { f.type = e.target.value; render(); });
-    $('#fYear').addEventListener('change', (e) => { f.year = e.target.value; render(); });
+    const f = S.ui.opsFilter, defs = opsFilterDefs();
+    // Solo se repinta la tabla: el desplegable sigue abierto y el buscador no pierde el cursor
+    const update = () => {
+      const ops = filteredOps();
+      $('#opsList').innerHTML = opsTable(ops, false);
+      $('#opsCount').textContent = opsCountText(ops.length);
+      $$('.multi').forEach((m) => {
+        const k = m.dataset.multi, b = $('.multi-btn', m);
+        $('span', b).textContent = multiLabel(defs[k], f[k]);
+        b.classList.toggle('on', f[k].length > 0);
+        $('[data-clear]', m).classList.toggle('hidden', !f[k].length);
+      });
+      $('#fClear').classList.toggle('hidden', !(f.q || f.asset.length || f.type.length || f.year.length));
+    };
+    $('#fQ').addEventListener('input', (e) => { f.q = e.target.value; update(); });
+    $('#fClear').addEventListener('click', () => { Object.assign(f, { q: '', asset: [], type: [], year: [] }); render(); });
+    $$('.multi').forEach((m) => {
+      const k = m.dataset.multi, panel = $('.multi-panel', m), btn = $('.multi-btn', m), boxes = $$('input[type=checkbox]', m), q = $('.multi-q', m);
+      const find = () => {
+        const t = q.value.trim().toLowerCase(); let n = 0;
+        $$('.multi-opt', m).forEach((o) => { const ok = o.dataset.text.includes(t); o.classList.toggle('hidden', !ok); if (ok) n++; });
+        $('.multi-none', m).classList.toggle('hidden', n > 0);
+      };
+      btn.addEventListener('click', () => {
+        const open = panel.classList.contains('hidden');
+        closeMulti();
+        if (!open) return;
+        panel.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true');
+        panel.style.left = '0px';
+        const r = panel.getBoundingClientRect(), max = document.documentElement.clientWidth - 12;
+        if (r.right > max) panel.style.left = `${Math.max(12 - r.left, max - r.right)}px`;
+        if (q) { q.value = ''; find(); if (matchMedia('(hover: hover)').matches) q.focus(); } // en móvil no se abre el teclado solo
+      });
+      if (q) q.addEventListener('input', find);
+      boxes.forEach((b) => b.addEventListener('change', () => { f[k] = boxes.filter((x) => x.checked).map((x) => x.value); update(); }));
+      $('[data-clear]', m).addEventListener('click', () => { boxes.forEach((b) => (b.checked = false)); f[k] = []; update(); });
+      $('[data-close]', m).addEventListener('click', () => { closeMulti(); btn.focus(); });
+    });
+    update();
   };
 
   /* ===================== VISTA: FISCALIDAD ===================== */
@@ -1191,7 +1263,7 @@
     opCtx = { op, simulate: !!preset.simulate };
     const f = $('#opForm');
     f.reset();
-    const o = op || { type: preset.type || 'buy', date: today(), assetId: preset.assetId || S.ui.opsFilter.asset || '' };
+    const o = op || { type: preset.type || 'buy', date: today(), assetId: preset.assetId || (S.ui.opsFilter.asset.length === 1 ? S.ui.opsFilter.asset[0] : '') };
     $('#opTitle').textContent = preset.simulate ? 'Simular venta (no se guarda)' : op ? 'Editar operación' : 'Nueva operación';
     fillAssetSelect(f.assetId, o.assetId);
     f.date.value = o.date;
@@ -1565,6 +1637,12 @@
       if (assetEl && !e.target.closest('input') && (assetEl.matches('tr') || assetEl.classList.contains('asset-card'))) {
         openAssetDetail(assetEl.dataset.asset);
       }
+    });
+    // Cerrar los desplegables de filtros al pulsar fuera o con Escape
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.multi')) closeMulti(); });
+    document.addEventListener('keydown', (e) => {
+      const m = e.key === 'Escape' && $('.multi-panel:not(.hidden)');
+      if (m) { closeMulti(); $('.multi-btn', m.parentElement).focus(); }
     });
     // Cerrar el diálogo genérico al pulsar fuera
     $('#genericDialog').addEventListener('click', (e) => { if (e.target.id === 'genericDialog') closeModal(); });
