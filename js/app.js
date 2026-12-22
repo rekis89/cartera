@@ -486,7 +486,7 @@
     if (S.session !== session || !got || !got.vault.series || (S.hist && S.hist.generado === got.vault.generado)) return;
     S.hist = got.vault;
     session.encrypt(S.hist).then((v) => { if (S.session === session) Vault.Store.saveHist(v); });
-    if (S.view === 'resumen' && !$('dialog[open]')) render();
+    if (S.view === 'resumen' && !$('dialog[open]') && !typing()) render();
   }
   /** Se queda con los precios recibidos (y los guarda cifrados). Devuelve si han cambiado. */
   function takeQuotes(got) {
@@ -1071,7 +1071,7 @@
   afterRender.resumen = () => {
     bindGains();
     if (!S.data.ops.length) return;
-    bindEvo();
+    bindEvo(); bindPlan(totals());
     const tt = $('#toTargets'); if (tt) tt.addEventListener('click', () => { S.ui.toTargets = true; });
     Charts.area($('#chInvested'), S.result.invested, { label: 'Capital invertido' });
     const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r, cost: S.result.sales.reduce((t, s) => t + (s.year === r.year ? s.cost : 0), 0) }));
@@ -1096,14 +1096,21 @@
   }
   const groupOf = (a) => (GROUPS.some(([k]) => k === a.group) ? a.group : autoGroup(a));
 
+  const p1 = (v) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %';
+  const worth = (p) => (p.value !== null ? p.value : p.cost);
+  /** Euros que hay hoy en cada grupo. */
+  function inGroups(t) {
+    const have = { fija: 0, variable: 0, oro: 0, cripto: 0 };
+    for (const p of t.open) have[groupOf(p.asset)] += worth(p);
+    return have;
+  }
+
   /** Dos barras (tienes y quieres) y, por grupo, el porcentaje y los euros que sobran o faltan con el total de hoy. */
   function targetsHtml(t) {
     if (!t.open.length) return '';
-    const want = targets(), have = { fija: 0, variable: 0, oro: 0, cripto: 0 };
-    for (const p of t.open) have[groupOf(p.asset)] += p.value !== null ? p.value : p.cost;
+    const want = targets(), have = inGroups(t);
     const total = Object.values(have).reduce((s, v) => s + v, 0) || 1;
     const rows = GROUPS.map(([k, label]) => ({ k, label, now: have[k] / total * 100, want: want[k], diff: have[k] - total * want[k] / 100, names: t.open.filter((p) => groupOf(p.asset) === k).map((p) => p.asset.ticker) }));
-    const p1 = (v) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %';
     const strip = (label, key) => `<div class="mix-row"><span class="muted small">${label}</span>
       <div class="mix" role="img" aria-label="${label}: ${rows.map((r) => `${r.label} ${p1(r[key])}`).join(', ')}">${rows.filter((r) => r[key] > 0.05).map((r) => `<i class="g-${r.k}" style="flex:${r[key].toFixed(3)} 1 0" title="${r.label}: ${p1(r[key])}"></i>`).join('')}</div></div>`;
     const gap = (r) => (Math.abs(r.now - r.want) < 0.5 ? '<span class="muted">En su sitio</span>' : `<span class="muted">${r.diff > 0 ? '▲ Te sobran' : '▼ Te faltan'}</span> <b>${M(Math.abs(r.diff))}</b>`);
@@ -1111,7 +1118,52 @@
       ${strip('Tienes', 'now')}${strip('Quieres', 'want')}
       <div class="mix-groups">${rows.map((r) => `<div class="mix-g"><div class="mix-name"><i class="g-${r.k}"></i>${r.label}</div>
         <div class="mix-now">${p1(r.now)} <span class="small muted">quieres ${p1(r.want)}</span></div>
-        <div class="small">${gap(r)}</div><div class="small faint mix-tk">${r.names.length ? r.names.map(esc).join(', ') : 'Nada todavía'}</div></div>`).join('')}</div></div>`;
+        <div class="small">${gap(r)}</div><div class="small faint mix-tk">${r.names.length ? r.names.map(esc).join(', ') : 'Nada todavía'}</div></div>`).join('')}</div>
+      <form class="plan" id="planForm" novalidate>
+        <h4>Calculadora de aportaciones</h4>
+        <label class="plan-ask"><span>Este mes meto</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="500" value="${toInput(S.data.settings.monthly)}"><span>€</span></label>
+        <div id="planOut" aria-live="polite"></div>
+      </form></div>`;
+  }
+
+  /** Cómo repartir una aportación entre los grupos y, dentro de cada uno, entre lo que ya tienes. */
+  function planHtml(t, amount) {
+    const want = targets(), have = inGroups(t), total = Object.values(have).reduce((s, v) => s + v, 0), r = Plan.contribute(have, want, amount);
+    const rows = GROUPS.map(([k, label]) => ({ k, label, add: r.add[k], now: total ? have[k] / total * 100 : 0 })).filter((x) => x.add > 0 || x.now >= 0.05 || want[x.k] > 0);
+    const inside = (x) => {
+      if (!x.add) return 'Ya tienes de sobra';
+      const mine = t.open.filter((p) => groupOf(p.asset) === x.k && worth(p) >= Math.max(have[x.k] * 0.01, total * 0.001)); // sin contar restos
+      if (!mine.length) return 'Aquí eliges tú en qué';
+      const parts = Plan.share(x.add, Object.fromEntries(mine.map((p) => [p.assetId, worth(p)])));
+      return mine.sort((a, b) => worth(b) - worth(a)).map((p) => `${esc(p.asset.ticker)}${mine.length > 1 ? ` ${M(parts[p.assetId])}` : ''}`).join(' · ');
+    };
+    const end = r.exact ? 'Con esto te quedas justo en los pesos que quieres.'
+      : r.needed === null ? `Tienes dinero en ${GROUPS.filter(([k]) => !(want[k] > 0) && have[k] > 0.005).map(([, l]) => l.toLowerCase()).join(' y ')}, que quieres a 0 %: metiendo dinero su peso baja, pero no llega a cero.`
+      : `Para quedarte justo en tus pesos sin vender nada tendrías que meter ${M(r.needed)}.`;
+    return `<div class="plan-rows">${rows.map((x) => `<div class="plan-row ${x.add ? '' : 'none'}"><div class="mix-name"><i class="g-${x.k}"></i>${x.label}</div>
+        <b class="plan-add">${M(x.add)}</b>
+        <div class="small plan-pct">${p1(x.now)} → <b>${p1(r.after[x.k])}</b> <span class="muted">quieres ${p1(want[x.k])}</span></div>
+        <div class="small faint plan-in">${inside(x)}</div></div>`).join('')}</div>
+      <p class="hint">${end} Si un grupo tiene varios activos, el dinero se reparte como los tienes ahora. Es solo la cuenta: no incluye comisiones ni compras mínimas.</p>`;
+  }
+  function bindPlan(t) {
+    const f = $('#planForm');
+    if (!f) return;
+    const paint = () => {
+      const text = f.amount.value.trim(), v = text ? pnEur(text) : null, ok = v > 0 && v < 1e9;
+      f.amount.classList.toggle('bad', !!text && !ok);
+      $('#planOut').innerHTML = ok ? planHtml(t, Math.round(v * 100) / 100) : `<p class="hint">${text ? 'Escribe una cantidad mayor que cero, por ejemplo 500.' : 'Escribe cuánto vas a meter y verás cómo repartirlo para acercarte a tus pesos, sin vender nada.'}</p>`;
+      return ok ? Math.round(v * 100) / 100 : null;
+    };
+    f.oninput = paint; paint();
+    f.onsubmit = (e) => { e.preventDefault(); f.amount.blur(); };
+    f.amount.onchange = () => { // se recuerda para la próxima vez, cifrado con lo demás
+      const v = paint();
+      if (v === null && f.amount.value.trim()) return;
+      if (v === (S.data.settings.monthly || null)) return;
+      if (v === null) delete S.data.settings.monthly; else S.data.settings.monthly = v;
+      scheduleSave();
+    };
   }
 
   /** Tarjeta de Ajustes para escribir los pesos deseados y mover activos de grupo. */

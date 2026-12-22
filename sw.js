@@ -5,7 +5,7 @@
 'use strict';
 
 const CACHE = 'cartera-app';
-const FILES = ['./', 'css/styles.css', 'js/fifo.js', 'js/vault.js', 'js/csv.js', 'js/money.js', 'js/evolution.js', 'js/charts.js', 'js/demo.js', 'js/app.js',
+const FILES = ['./', 'css/styles.css', 'js/fifo.js', 'js/vault.js', 'js/csv.js', 'js/money.js', 'js/evolution.js', 'js/plan.js', 'js/charts.js', 'js/demo.js', 'js/app.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const base = new URL('./', self.location).href;
 const known = new Set(FILES.map((f) => new URL(f, base).href));

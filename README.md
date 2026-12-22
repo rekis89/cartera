@@ -114,6 +114,8 @@ Cada apunte es una foto de cuánto dinero tienes en cada banco en una fecha. «A
 
 En Resumen, «Lo que tienes y lo que quieres» compara el reparto de tus inversiones (renta fija, renta variable, oro y cripto) con los pesos que pongas en Ajustes. Cada activo va a un grupo por su tipo y su nombre; en Ajustes puedes cambiarlo. Los euros que sobran o faltan se calculan con el valor total de hoy, sin contar el dinero de Money.
 
+Debajo, la **calculadora de aportaciones** reparte el dinero que vayas a meter entre los grupos que se quedarían cortos, en proporción a lo que le falta a cada uno, sin vender nada. Recuerda la última cantidad (`settings.monthly`). Es solo la cuenta: no incluye comisiones ni compras mínimas.
+
 ## Informe para la Renta
 
 En Fiscalidad, «Informe para la Renta» ordena las ventas y los dividendos del año como los pide el modelo 100, con el importe de cada casilla y un anexo con cada venta. Se puede guardar en PDF. Las casillas son las de la Renta 2025 (Orden HAC/277/2026, BOE de 27/03/2026) y están en `viewRenta`, en `js/app.js`: si Hacienda las cambia, hay que actualizarlas ahí.
@@ -171,6 +173,7 @@ Sin dependencias ni compilación. Para cambiar algo, edita los ficheros y súbel
 | `js/vault.js` | Cifrado, almacenamiento, GitHub y tipos de cambio BCE |
 | `js/csv.js` | Importación/exportación CSV |
 | `js/evolution.js` | Valor de cada día, comparación con el fondo mundial y rentabilidad |
+| `js/plan.js` | Calculadora de aportaciones |
 | `js/charts.js` | Gráficos SVG |
 | `js/app.js` | Interfaz |
 | `css/styles.css` | Estilos y temas |

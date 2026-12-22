@@ -525,5 +525,14 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .mix-now { font-size: 20px; font-weight: 650; letter-spacing: -.01em; margin: 3px 0 1px; }
 .mix-now .small { font-weight: 400; letter-spacing: 0; white-space: nowrap; }
 .mix-tk { margin-top: 3px; overflow-wrap: anywhere; }
+.plan { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+.plan h4 { margin: 0 0 12px; font-size: 15px; }
+.plan-ask { display: inline-flex; align-items: center; gap: 10px; } .plan-ask input { width: 120px; font-size: 18px; font-weight: 650; text-align: right; } .plan-ask input.bad { border-color: var(--neg); }
+.plan-rows { margin-top: 14px; }
+.plan-row { display: grid; grid-template-columns: 130px 110px 230px 1fr; align-items: center; gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--border); }
+.plan-row:first-child { border-top: none; }
+.plan-add { font-size: 17px; text-align: right; font-variant-numeric: tabular-nums; } .plan-row.none .plan-add { color: var(--faint); font-weight: 500; }
+.plan-pct { font-variant-numeric: tabular-nums; } .plan .hint { margin: 10px 0 0; }
+@media (max-width: 900px) { .plan-row { grid-template-columns: 1fr auto; } .plan-in, .plan-pct { grid-column: 1 / -1; } }
 @media (max-width: 900px) { .mix-groups { grid-template-columns: 1fr 1fr; gap: 18px 14px; } .mix-now .small { display: block; } }
 @media print { .mix i, .mix-name i { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
