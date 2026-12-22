@@ -247,7 +247,7 @@
         assetId, asset, qty: open ? qty : 0, cost: open ? cost : 0,
         avgCost: open ? cost / qty : 0,
         lots: s.lots.filter((l) => l.qty > EPS).map((l) => ({ ...l, unit: l.cost / l.qty })),
-        value: open ? value : 0,
+        value: open ? value : 0, fxNow,
         unrealized: open && hasPrice ? value - cost : null,
         ...s.acc,
         open,
@@ -372,7 +372,17 @@
     return out;
   }
 
-  const api = { compute, washApplies, taxReport, progressiveTax, brackets, addMonths, sortOps, toEur };
+  /**
+   * Precio (en la divisa del activo) al que vender TODA la posición para ganar exactamente 0 €.
+   * El coste ya incluye las comisiones de compra; `fee` es la de venta: {flat: euros fijos, pct: tanto por uno del importe}.
+   */
+  function breakEven(p, fee) {
+    const flat = num(fee && fee.flat), pct = num(fee && fee.pct);
+    if (!p || !p.open || !(p.qty > 0) || !(p.fxNow > 0) || pct >= 1) return null;
+    return (p.cost + flat) * p.fxNow / (p.qty * (1 - pct));
+  }
+
+  const api = { compute, breakEven, washApplies, taxReport, progressiveTax, brackets, addMonths, sortOps, toEur };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FIFO = api;
 })(typeof window !== 'undefined' ? window : globalThis);

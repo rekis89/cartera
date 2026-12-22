@@ -78,6 +78,10 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 - Yahoo no es un servicio oficial para esto: si falla, se conserva el último precio con su fecha y la app avisa.
 - En el repositorio privado quedan **sin cifrar** los tickers, sus códigos y los precios. Nunca las cantidades ni las operaciones.
 
+## Precio para ganar 0 €
+
+En Posiciones, «Vender a 0 €» es el precio al que tendrías que vender toda la posición para no ganar ni perder. Cuenta las comisiones de compra ya pagadas y la de venta, que se deduce de tus últimas ventas (fija en acciones y ETF, porcentaje en cripto, ninguna en fondos). Puedes escribir otra en la ficha del activo: `1` (euros por venta) o `0,1%`.
+
 ## Seguridad
 
 - Cifrado AES-256-GCM; la clave se deriva de tu contraseña con PBKDF2-SHA256 (600.000 iteraciones). Todo ocurre en tu navegador.

@@ -189,6 +189,21 @@
     eq(r.positions[0].qty, 99.8); eq(r.positions[0].cost, 200);
   });
 
+  t('Precio para ganar 0 €: comisión fija, porcentaje y divisa', () => {
+    const assets = [{ id: 'e', ticker: 'E', type: 'ETF', currency: 'EUR' }, { id: 'c', ticker: 'C', type: 'Cripto', currency: 'EUR' }, { id: 'u', ticker: 'U', type: 'Acción', currency: 'USD' }];
+    const ops = [buy('e', '2025-01-01', 10, 100, { fee: 1 }), sell('e', '2025-01-05', 4, 110, { fee: 1 }), buy('e', '2025-02-01', 3, 120, { fee: 1 }),
+      buy('c', '2025-01-01', 50, 2, { feeQty: 0.05 }), buy('u', '2025-01-01', 10, 100, { fx: 1.1, fee: 1 })];
+    const fees = { e: { flat: 1 }, c: { pct: 0.001 }, u: { flat: 1 } }, fx = { USD: 1.2 };
+    const r = FIFO.compute({ assets, ops }, { fxRates: fx });
+    for (const p of r.positions) {
+      const price = FIFO.breakEven(p, fees[p.assetId]), rate = p.assetId === 'u' ? 1.2 : 1;
+      const fee = fees[p.assetId].flat || fees[p.assetId].pct * p.qty * price;
+      const s = FIFO.compute({ assets, ops: [...ops, sell(p.assetId, '2025-06-01', p.qty, price, { fx: rate, fee })] }, { fxRates: fx }).sales.pop();
+      eq(s.gain, 0, 'ganancia ' + p.assetId);
+    }
+    if (FIFO.breakEven({ open: false }, {}) !== null) throw new Error('cerrada');
+  });
+
   t('CSV: números en formato español e inglés', () => {
     eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
     eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);

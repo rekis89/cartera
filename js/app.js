@@ -148,6 +148,49 @@
     return `<span class="price-note ${old ? 'old' : ''}" title="${p.auto ? 'Precio de ' + esc(p.from || 'Yahoo Finance') : 'Precio escrito a mano o importado'} del ${fd(p.date)}${at ? ' a las ' + hhmm(at) : ''}">${p.auto ? 'auto' : 'manual'} · ${isToday ? hhmm(at) : fd(p.date).slice(0, old ? 10 : 5)}</span>`;
   }
 
+  /** «1» = 1 € por venta; «0,1%» = porcentaje del importe. Vacío o no válido: null. */
+  function parseFee(txt) {
+    const v = pn(String(txt || '').replace(/[%€\s]/g, ''));
+    return v === null || v < 0 ? null : /%/.test(txt) ? { pct: v / 100 } : { flat: v };
+  }
+  /** Comisión de venta de un activo: la indicada en su ficha o, si no, la que se deduce de tus últimas ventas. */
+  function sellFee(a) {
+    const own = parseFee(a.sellFee);
+    if (own) return { ...own, from: 'la que has puesto en el activo' };
+    const sells = FIFO.sortOps(S.data.ops.filter((o) => o.type === 'sell')).reverse();
+    const mine = sells.filter((o) => o.assetId === a.id), kind = (o) => (assetById(o.assetId) || {}).type;
+    if (a.type === 'Cripto') { // porcentaje medio de las últimas ventas con comisión
+      const paid = (l) => l.filter((o) => o.fee > 0 && o.qty * o.price > 0).slice(0, 3);
+      const last = paid(mine).length ? paid(mine) : paid(sells.filter((o) => kind(o) === 'Cripto'));
+      const total = last.reduce((t, o) => t + FIFO.toEur(o.qty * o.price, o.fx), 0);
+      return { pct: total ? last.reduce((t, o) => t + o.fee, 0) / total : 0, from: total ? 'la media de tus últimas ventas' : 'sin ventas anteriores' };
+    }
+    if (mine.length) return { flat: mine[0].fee || 0, from: 'la de tu última venta' };
+    if (a.type === 'Fondo') return { flat: 0, from: 'los fondos no suelen tener' };
+    const broker = assetBroker(a.id), like = sells.find((o) => o.broker === broker && !['Cripto', 'Fondo'].includes(kind(o)));
+    return like ? { flat: like.fee || 0, from: `la de tu última venta en ${broker || 'el mismo bróker'}` } : { flat: 0, from: 'sin ventas anteriores' };
+  }
+  const feeText = (f) => (f.pct !== undefined ? (f.pct * 100).toLocaleString('es-ES', { maximumFractionDigits: 3 }) + ' %' : money(f.flat));
+  /** Precio de venta con el que no se gana ni se pierde, redondeado hacia arriba para no quedarse corto. */
+  function zeroPrice(p) {
+    const fee = sellFee(p.asset), exact = FIFO.breakEven(p, fee);
+    if (exact === null) return null;
+    const dec = exact < 1 ? 6 : exact < 100 ? 4 : 2, k = 10 ** dec;
+    const price = Math.ceil(exact * k - 1e-6) / k, now = priceOf(p.asset).price;
+    const wash = p.lots.reduce((t, l) => t + (l.washAdj || 0), 0);
+    return {
+      price, fee, gap: now > 0 ? price / now - 1 : null,
+      text: price.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: dec }) + ' ' + (p.asset.currency === 'EUR' ? '€' : p.asset.currency),
+      title: `Vendiendo todo a este precio ganas 0 €. Cuenta las comisiones de compra ya pagadas y la de venta: ${feeText(fee)} (${fee.from}).` + (wash > 0.005 ? ` Incluye ${money(wash)} de pérdidas aplazadas por la regla de los dos meses.` : ''),
+    };
+  }
+  function zeroCell(p) {
+    const z = p.open ? zeroPrice(p) : null;
+    if (!z) return p.open ? '<span class="faint">—</span>' : '—';
+    const gap = z.gap === null ? '' : `<span class="price-note ${z.gap > 0 ? 'neg' : 'pos'}">${z.gap > 0 ? 'falta subir' : 'puede bajar'} ${pct(Math.abs(z.gap)).replace('+', '')}</span>`;
+    return `<span title="${esc(z.title)}">${z.text}${gap}</span>`;
+  }
+
   function recompute() {
     S.result = FIFO.compute(S.data, { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates, priceOf });
     S.tax = FIFO.taxReport(S.result, { untilYear: thisYear() });
@@ -155,6 +198,7 @@
 
   /** Aplica un cambio: recalcula, repinta y guarda (cifrado). */
   function commit() {
+    if (S.codes) adoptCodes(S.codes.map); // activos recién importados: conservan el código que ya había en la lista
     recompute();
     render();
     scheduleSave();
@@ -339,7 +383,7 @@
     let adopted = 0;
     if (fresh && !S.syncing) {
       const map = (codes && codes.vault) || {};
-      for (const a of S.data.assets) if (a.yahoo === undefined && map[a.ticker]) { a.yahoo = map[a.ticker]; adopted++; }
+      adopted = adoptCodes(map);
       S.codes = { sha: codes ? codes.sha : undefined, map };
     }
     if (adopted) return commit();
@@ -409,11 +453,18 @@
     else toast(`Precios actualizados a las ${hhmm(new Date(q.generado))}`);
   }
 
+  /** Pone el código de la lista a los activos que nunca han tenido uno. Devuelve cuántos. */
+  function adoptCodes(map) {
+    let n = 0;
+    for (const a of S.data.assets) if (a.yahoo === undefined && map[a.ticker]) { a.yahoo = map[a.ticker]; n++; }
+    return n;
+  }
+
   let codesTimer = null;
   /** Si cambió algún código de Yahoo, actualiza la lista del repositorio privado (después de guardar la cartera). */
   function scheduleCodes() {
     clearTimeout(codesTimer); codesTimer = null;
-    if (S.demo || !S.codes || !ghReady() || sameCodes(yahooCodes(), S.codes.map)) return;
+    if (S.demo || !S.codes || !ghReady() || !S.data.assets.length || sameCodes(yahooCodes(), S.codes.map)) return;
     codesTimer = setTimeout(pushCodes, 2500);
   }
   async function pushCodes() {
@@ -805,7 +856,7 @@
     if (S.ui.broker && !brokers.includes(S.ui.broker)) S.ui.broker = '';
     if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker);
     list.sort((a, b) => (b.open - a.open) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
-    const total = t.value || 1;
+    const total = t.value || 1, anyDiv = list.some((p) => p.divNet);
     const rows = list.map((p) => {
       const a = p.asset;
       const w = p.open ? ((p.value ?? p.cost) / total) : 0;
@@ -815,11 +866,12 @@
         <td class="num">${p.open ? M(p.avgCost) : '—'}</td>
         <td class="num">${p.open ? M(p.cost) : '—'}</td>
         <td class="num">${p.open && priceOf(a).auto ? `<b class="auto-price">${cur(priceOf(a).price, a.currency)}</b>${priceNote(a)}` : p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(priceOf(a).price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>${priceNote(a)}` : ''}</td>
+        <td class="num">${zeroCell(p)}</td>
         <td class="num">${p.open ? (p.value !== null ? M(p.value) : '<span class="faint">—</span>') : '—'}</td>
         <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : ''}</td>
         <td class="num hide-m ${cls(p.realized)}">${p.realized ? M(p.realized, { signed: 1 }) : '—'}</td>
-        <td class="num hide-m">${p.divNet ? M(p.divNet) : '—'}</td>
+        ${anyDiv ? `<td class="num hide-m">${p.divNet ? M(p.divNet) : '—'}</td>` : ''}
       </tr>`;
     }).join('');
     return `
@@ -837,7 +889,7 @@
         <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance o de la gestora del fondo y se actualizan solos; pulsa ↻ para pedirlos ahora.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
       </div>
       ${list.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Coste medio</th><th class="num">Invertido</th><th class="num">Precio actual</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Peso</th><th class="num hide-m">Realizado</th><th class="num hide-m">Dividendos</th></tr></thead>
+        <thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Coste medio</th><th class="num">Invertido</th><th class="num">Precio actual</th><th class="num" title="Precio de venta con el que ganas 0 €, con todas las comisiones">Vender a 0 €</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Peso</th><th class="num hide-m">Realizado</th>${anyDiv ? '<th class="num hide-m">Dividendos</th>' : ''}</tr></thead>
         <tbody>${rows}</tbody></table></div>` : '<div class="empty">No hay posiciones abiertas.</div>'}
     </div>`;
   }
@@ -867,7 +919,7 @@
     const sales = S.result.sales.filter((s) => s.assetId === assetId).reverse();
     const divs = S.result.dividends.filter((d) => d.assetId === assetId);
     const ops = FIFO.sortOps(S.data.ops.filter((o) => o.assetId === assetId || o.toAssetId === assetId)).reverse();
-    const lots = p ? p.lots : [];
+    const lots = p ? p.lots : [], zero = p && p.open ? zeroPrice(p) : null;
     modal(`
       <header class="modal-head"><div class="tk grow">${badge(a)}<div><h2>${esc(a.ticker)} <span class="muted" style="font-weight:400">· ${esc(a.name || '')}</span></h2>
         <div class="tk-sub">${esc([a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div></div></div>
@@ -878,6 +930,9 @@
         <div class="kpi"><div class="lbl">Latente</div><div class="val ${cls(p && p.unrealized)}">${p && p.unrealized !== null ? M(p.unrealized, { signed: 1 }) : '—'}</div></div>
         <div class="kpi"><div class="lbl">Realizado</div><div class="val ${cls(p && p.realized)}">${M(p ? p.realized : 0, { signed: 1 })}</div></div>
       </div>
+      ${zero ? `<div class="preview"><div class="tax-line"><span>Precio de venta para ganar 0 €</span><b>${zero.text}</b></div>
+        ${zero.gap !== null ? `<div class="tax-line"><span>Desde el precio actual (${cur(priceOf(a).price, a.currency)})</span><b class="${zero.gap > 0 ? 'neg' : 'pos'}">${zero.gap > 0 ? 'falta subir' : 'puede bajar'} ${pct(Math.abs(zero.gap)).replace('+', '')}</b></div>` : ''}
+        <div class="small faint" style="margin-top:6px">${esc(zero.title)} Puedes cambiar la comisión de venta en «Editar activo».</div></div>` : ''}
       <div class="row gap" style="flex-wrap:wrap">
         <button class="btn primary sm" data-act="add-op" data-asset="${a.id}" data-type="buy">Comprar</button>
         <button class="btn ghost sm" data-act="add-op" data-asset="${a.id}" data-type="sell">Vender</button>
@@ -1412,7 +1467,7 @@
       openAsset(null, (a) => openOp(null, { assetId: a.id, type: 'buy' }));
       return;
     }
-    opCtx = { op, simulate: !!preset.simulate };
+    opCtx = { op, simulate: !!preset.simulate, autoFee: !!preset.simulate };
     const f = $('#opForm');
     f.reset();
     const o = op || { type: preset.type || 'buy', date: today(), assetId: preset.assetId || (S.ui.opsFilter.asset.length === 1 ? S.ui.opsFilter.asset[0] : '') };
@@ -1495,6 +1550,11 @@
   function updateOpForm() {
     if (!opCtx) return;
     const f = $('#opForm');
+    const sim = opCtx.autoFee && assetById(f.assetId.value); // al simular, la comisión de venta se rellena sola
+    if (sim) {
+      const fee = sellFee(sim), eur = FIFO.toEur((pn(f.qty.value) || 0) * (pn(f.price.value) || 0), sim.currency === 'EUR' ? 1 : pn(f.fx.value) || 1);
+      f.fee.value = toInput(+(fee.pct !== undefined ? fee.pct * eur : fee.flat).toFixed(6));
+    }
     const { op, asset } = readOp();
     const c = asset ? asset.currency : 'EUR';
     $$('.cur', f).forEach((e) => (e.textContent = `(${c})`));
@@ -1559,6 +1619,7 @@
   function bindOpForm() {
     const f = $('#opForm');
     $$('#opType button').forEach((b) => b.addEventListener('click', () => setOpType(b.dataset.type)));
+    f.fee.addEventListener('input', () => { if (opCtx) opCtx.autoFee = false; });
     f.addEventListener('input', updateOpForm);
     f.assetId.addEventListener('change', () => {
       const a = assetById(f.assetId.value);
@@ -1612,10 +1673,11 @@
     const a = asset || { currency: 'EUR', type: 'Acción' };
     f.ticker.value = a.ticker || ''; f.name.value = a.name || ''; f.isin.value = a.isin || '';
     f.type.value = a.type || 'Acción'; f.currency.value = a.currency || 'EUR';
-    f.price.value = toInput(priceOf(a).price); f.yahoo.value = a.yahoo || ''; f.target.value = toInput(a.target); f.sector.value = a.sector || '';
+    f.price.value = toInput(priceOf(a).price); f.yahoo.value = a.yahoo || ''; f.target.value = toInput(a.target); f.sellFee.value = a.sellFee || ''; f.sector.value = a.sector || '';
     f.watch.checked = !!a.watch; f.notes.value = a.notes || '';
     $('.cur', f).textContent = `(${f.currency.value})`;
     lockPrice();
+    f.sellFee.placeholder = asset ? `Automática: ${feeText(sellFee({ ...asset, sellFee: '' }))}` : 'Automática';
     $('#assetDelete').classList.toggle('hidden', !asset);
     $('#assetDialog').showModal();
   }
@@ -1636,7 +1698,7 @@
       if (dup) { e.preventDefault(); toast(`Ya existe un activo con el ticker ${ticker}`, true); return; }
       const data = {
         ticker, name: f.name.value.trim(), isin: f.isin.value.trim().toUpperCase(), type: f.type.value, currency: f.currency.value,
-        yahoo: f.yahoo.value.trim().toUpperCase(), price: pn(f.price.value), target: pn(f.target.value), sector: f.sector.value.trim(), watch: f.watch.checked, notes: f.notes.value.trim(),
+        yahoo: f.yahoo.value.trim().toUpperCase(), price: pn(f.price.value), target: pn(f.target.value), sellFee: parseFee(f.sellFee.value) ? f.sellFee.value.trim() : '', sector: f.sector.value.trim(), watch: f.watch.checked, notes: f.notes.value.trim(),
       };
       let a = assetCtx.asset;
       if (a) {
