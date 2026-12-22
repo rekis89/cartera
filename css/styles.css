@@ -381,6 +381,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .gains-table tfoot th { font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); border-bottom: none; padding-top: 12px; }
 .gains-table tfoot th.pos { color: var(--pos); } .gains-table tfoot th.neg { color: var(--neg); }
 .gains { scroll-margin-top: 84px; }
+.card + .gains { margin-top: 16px; }
 @media (max-width: 640px) {
   .gains .card-head h3 { flex: 1 1 100%; }
   .gains-table th, .gains-table td { padding-left: 6px; padding-right: 6px; }
