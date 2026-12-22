@@ -13,7 +13,7 @@
   const S = {
     session: null, data: null, demo: false, result: null, tax: null, lastVault: null, ghSha: null,
     access: null, accessCfg: null, syncing: false,
-    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
+    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, gainYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
   };
 
   /* ---------------- Utilidades de formato ---------------- */
@@ -751,6 +751,75 @@
     return `<div class="card empty"><h3>${title}</h3><p>${text}</p>${btn || ''}</div>`;
   }
 
+  /* ---------------- Lo ganado por año (Resumen y Posiciones) ---------------- */
+  /** Ventas cerradas y dividendos cobrados de un año ('' = todos), con el total y el detalle por activo. */
+  function gains(year, broker) {
+    const ok = (x) => (!year || x.year === +year) && (!broker || assetBroker(x.assetId) === broker);
+    const g = { total: 0, won: 0, lost: 0, div: 0, tax: 0, cost: 0, sold: 0, sales: 0, wins: 0, assets: new Map() };
+    const row = (x) => {
+      if (!g.assets.has(x.assetId)) g.assets.set(x.assetId, { id: x.assetId, total: 0, div: 0, cost: 0, sold: 0, sales: 0, years: {} });
+      return g.assets.get(x.assetId);
+    };
+    for (const s of S.result.sales.filter(ok)) {
+      const r = row(s), cost = s.proceeds - s.real;
+      g.sales++; r.sales++; g.cost += cost; r.cost += cost; g.sold += s.proceeds; r.sold += s.proceeds;
+      g.total += s.real; r.total += s.real; r.years[s.year] = (r.years[s.year] || 0) + s.real; g.tax += s.computable;
+      if (s.real > 0) { g.won += s.real; g.wins++; } else g.lost += s.real;
+    }
+    for (const d of S.result.dividends.filter(ok)) {
+      const r = row(d);
+      g.div += d.net; r.div += d.net; g.total += d.net; r.total += d.net; r.years[d.year] = (r.years[d.year] || 0) + d.net;
+    }
+    return g;
+  }
+  const gainYears = () => [...new Set([...S.result.sales, ...S.result.dividends].map((x) => x.year))].sort((a, b) => b - a);
+
+  /** Tarjeta con el filtro de año. `detail`: añade la tabla por activo. */
+  function gainsCard(detail, broker) {
+    const years = gainYears();
+    if (!years.length) return '';
+    if (S.ui.gainYear === null || (S.ui.gainYear && !years.includes(+S.ui.gainYear))) S.ui.gainYear = String(years[0]);
+    const y = S.ui.gainYear, g = gains(y, broker);
+    const list = [...g.assets.values()].sort((a, b) => b.total - a.total);
+    const cols = y ? [] : years.slice().reverse();
+    const sum = (k) => list.reduce((t, r) => t + (r.years[k] || 0), 0);
+    const gain = (v, tag) => `<${tag || 'td'} class="num ${cls(v)}">${M(v, { signed: 1 })}</${tag || 'td'}>`;
+    const name = (r) => { const a = assetById(r.id) || { ticker: '?' }; return `<td><div class="tk">${badge(a)}<div class="tk-name">${esc(a.ticker)}</div></div></td>`; };
+    const table = !detail || !list.length ? '' : `<div class="table-wrap"><table class="gains-table">
+      <thead><tr><th>Activo</th>${y ? `<th class="num">Ventas</th><th class="num">Costó</th><th class="num">Cobrado</th>${g.div ? '<th class="num">Dividendos</th>' : ''}<th class="num">Ganado</th><th class="num" title="Ganado con las ventas sobre lo que costó, sin dividendos">%</th>` : cols.map((c) => `<th class="num">${c}</th>`).join('') + '<th class="num">Total</th>'}</tr></thead>
+      <tbody>${list.map((r) => `<tr class="click" data-asset="${r.id}">${name(r)}${y
+        ? `<td class="num">${r.sales}</td><td class="num">${M(r.cost)}</td><td class="num">${M(r.sold)}</td>${g.div ? `<td class="num">${r.div ? M(r.div) : '—'}</td>` : ''}${gain(r.total)}<td class="num ${cls(r.total - r.div)}">${pct(r.cost ? (r.total - r.div) / r.cost : null)}</td>`
+        : cols.map((c) => (r.years[c] === undefined ? '<td class="num faint">—</td>' : gain(r.years[c]))).join('') + gain(r.total)}</tr>`).join('')}</tbody>
+      <tfoot><tr><th>Total</th>${y
+        ? `<th class="num">${g.sales}</th><th class="num">${M(g.cost)}</th><th class="num">${M(g.sold)}</th>${g.div ? `<th class="num">${M(g.div)}</th>` : ''}${gain(g.total, 'th')}<th class="num ${cls(g.total - g.div)}">${pct(g.cost ? (g.total - g.div) / g.cost : null)}</th>`
+        : cols.map((c) => gain(sum(c), 'th')).join('') + gain(g.total, 'th')}</tr></tfoot></table></div>`;
+    const real = g.total - g.div;
+    return `<div class="card gains">
+      <div class="card-head"><h3>${g.total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}${broker ? ' · ' + esc(broker) : ''}<span class="sub">Ventas ya hechas y dividendos, con las comisiones descontadas. Lo que aún tienes no cuenta aquí.</span></h3>
+        <div class="seg" id="gainYears" role="group" aria-label="Año">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Todo'}</button>`).join('')}</div></div>
+      <div class="gains-row">
+        <div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>
+        <dl class="gains-parts">
+          <div><dt>Ventas con ganancia</dt><dd class="pos">${M(g.won, { signed: 1 })} <span class="faint small">${g.wins} de ${g.sales}</span></dd></div>
+          <div><dt>Ventas con pérdida</dt><dd class="${cls(g.lost)}">${M(g.lost, { signed: 1 })} <span class="faint small">${g.sales - g.wins} de ${g.sales}</span></dd></div>
+          ${g.div ? `<div><dt>Dividendos netos</dt><dd>${M(g.div, { signed: 1 })}</dd></div>` : ''}
+          ${g.cost ? `<div><dt>Sobre lo que costó</dt><dd class="${cls(real)}">${pct(real / g.cost)}</dd></div>` : ''}
+        </dl></div>
+      ${Math.abs(g.tax - real) > 0.005 ? `<p class="hint">Para Hacienda, las ventas ${y ? 'de ' + y + ' ' : ''}cuentan ${M(g.tax, { signed: 1 })}: la regla de los dos meses cambia de fecha parte de las pérdidas. Lo tienes en <a href="#fiscal">Fiscalidad</a>.</p>` : ''}
+      ${table}
+      ${detail ? '' : '<a href="#posiciones" class="small" id="gainsMore">Ver por activo →</a>'}
+    </div>`;
+  }
+  function bindGains() {
+    $$('#gainYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
+    const more = $('#gainsMore');
+    if (more) more.addEventListener('click', () => { S.ui.toGains = true; });
+    if (S.ui.toGains && S.view === 'posiciones') {
+      S.ui.toGains = false;
+      setTimeout(() => { const c = $('.gains'); if (c) c.scrollIntoView({ block: 'start' }); }, 60);
+    }
+  }
+
   /* ===================== VISTA: RESUMEN ===================== */
   function viewResumen() {
     if (!S.data.ops.length) {
@@ -766,7 +835,6 @@
     const t = totals();
     const y = thisYear();
     const ty = S.tax[y] || {};
-    const divY = S.result.dividends.filter((d) => d.year === y).reduce((s, d) => s + d.net, 0);
     const alerts = buildAlerts(t);
     const recent = FIFO.sortOps(S.data.ops).slice(-6).reverse();
     return `
@@ -775,15 +843,12 @@
         <div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)} latente</div></div>
       <div class="kpi"><div class="lbl">Capital invertido (coste FIFO)</div><div class="val">${M(t.cost)}</div>
         <div class="delta muted">${t.open.length} posiciones abiertas</div></div>
-      <div class="kpi"><div class="lbl">Resultado realizado ${y}</div><div class="val ${cls(ty.netGains)}">${M(ty.netGains || 0, { signed: 1 })}</div>
-        <div class="delta muted">${ty.salesCount || 0} ventas${ty.deferred ? ` · ${M(ty.deferred)} diferido` : ''}</div></div>
-      <div class="kpi"><div class="lbl">Dividendos netos ${y}</div><div class="val">${M(divY)}</div>
-        <div class="delta muted">${M(ty.divGross || 0)} brutos</div></div>
       <div class="kpi"><div class="lbl">Impuesto estimado ${y}</div><div class="val">${M(Math.max(0, ty.result || 0))}</div>
         <div class="delta muted">Base del ahorro ${M(ty.base || 0)}</div></div>
       <div class="kpi"><div class="lbl">Comisiones e impuestos pagados</div><div class="val">${M(t.fees)}</div>
         <div class="delta muted">histórico total</div></div>
     </div>
+    ${gainsCard(false)}
     <div class="grid-2">
       <div class="card"><div class="card-head"><h3>Capital invertido<span class="sub">Coste de las posiciones abiertas a lo largo del tiempo</span></h3></div>
         <div class="chart" id="chInvested"></div></div>
@@ -800,6 +865,7 @@
       ${opsTable(recent, true)}</div>`;
   }
   afterRender.resumen = () => {
+    bindGains();
     if (!S.data.ops.length) return;
     Charts.area($('#chInvested'), S.result.invested, { label: 'Capital invertido' });
     const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r }));
@@ -856,7 +922,7 @@
     if (S.ui.broker && !brokers.includes(S.ui.broker)) S.ui.broker = '';
     if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker);
     list.sort((a, b) => (b.open - a.open) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
-    const total = t.value || 1, anyDiv = list.some((p) => p.divNet);
+    const total = t.value || 1, anyDiv = list.some((p) => p.divNet), all = gains(''), byAsset = (id) => { const r = all.assets.get(id); return r ? r.total - r.div : 0; };
     const rows = list.map((p) => {
       const a = p.asset;
       const w = p.open ? ((p.value ?? p.cost) / total) : 0;
@@ -870,7 +936,7 @@
         <td class="num">${p.open ? (p.value !== null ? M(p.value) : '<span class="faint">—</span>') : '—'}</td>
         <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : ''}</td>
-        <td class="num hide-m ${cls(p.realized)}">${p.realized ? M(p.realized, { signed: 1 }) : '—'}</td>
+        <td class="num hide-m ${cls(byAsset(a.id))}">${byAsset(a.id) ? M(byAsset(a.id), { signed: 1 }) : '—'}</td>
         ${anyDiv ? `<td class="num hide-m">${p.divNet ? M(p.divNet) : '—'}</td>` : ''}
       </tr>`;
     }).join('');
@@ -878,8 +944,7 @@
     <div class="kpis">
       <div class="kpi hero"><div class="lbl">Valor de mercado</div><div class="val">${M(t.value)}</div><div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)}</div></div>
       <div class="kpi"><div class="lbl">Coste FIFO</div><div class="val">${M(t.cost)}</div><div class="delta muted">${t.open.length} posiciones</div></div>
-      <div class="kpi"><div class="lbl">Realizado histórico</div><div class="val ${cls(S.result.positions.reduce((s, p) => s + p.realized, 0))}">${M(S.result.positions.reduce((s, p) => s + p.realized, 0), { signed: 1 })}</div><div class="delta muted">computable</div></div>
-      <div class="kpi"><div class="lbl">Dividendos netos históricos</div><div class="val">${M(S.result.positions.reduce((s, p) => s + p.divNet, 0))}</div><div class="delta muted">tras retenciones</div></div>
+      <div class="kpi"><div class="lbl">Ganado en total</div><div class="val ${cls(all.total)}">${M(all.total, { signed: 1 })}</div><div class="delta muted">ventas y dividendos</div></div>
     </div>
     <div class="card">
       <div class="toolbar">
@@ -891,9 +956,11 @@
       ${list.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Coste medio</th><th class="num">Invertido</th><th class="num">Precio actual</th><th class="num" title="Precio de venta con el que ganas 0 €, con todas las comisiones">Vender a 0 €</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Peso</th><th class="num hide-m">Realizado</th>${anyDiv ? '<th class="num hide-m">Dividendos</th>' : ''}</tr></thead>
         <tbody>${rows}</tbody></table></div>` : '<div class="empty">No hay posiciones abiertas.</div>'}
-    </div>`;
+    </div>
+    ${gainsCard(true, S.ui.broker)}`;
   }
   afterRender.posiciones = () => {
+    bindGains();
     const sc = $('#showClosed');
     if (sc) sc.addEventListener('change', () => { S.ui.showClosed = sc.checked; render(); });
     $$('#brokerSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.broker = b.dataset.b; render(); }));
@@ -920,6 +987,7 @@
     const divs = S.result.dividends.filter((d) => d.assetId === assetId);
     const ops = FIFO.sortOps(S.data.ops.filter((o) => o.assetId === assetId || o.toAssetId === assetId)).reverse();
     const lots = p ? p.lots : [], zero = p && p.open ? zeroPrice(p) : null;
+    const won = sales.reduce((t, s) => t + s.real, 0);
     modal(`
       <header class="modal-head"><div class="tk grow">${badge(a)}<div><h2>${esc(a.ticker)} <span class="muted" style="font-weight:400">· ${esc(a.name || '')}</span></h2>
         <div class="tk-sub">${esc([a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div></div></div>
@@ -928,7 +996,7 @@
         <div class="kpi"><div class="lbl">Cantidad</div><div class="val">${qf(p ? p.qty : 0)}</div></div>
         <div class="kpi"><div class="lbl">Coste medio FIFO</div><div class="val">${M(p ? p.avgCost : 0)}</div></div>
         <div class="kpi"><div class="lbl">Latente</div><div class="val ${cls(p && p.unrealized)}">${p && p.unrealized !== null ? M(p.unrealized, { signed: 1 }) : '—'}</div></div>
-        <div class="kpi"><div class="lbl">Realizado</div><div class="val ${cls(p && p.realized)}">${M(p ? p.realized : 0, { signed: 1 })}</div></div>
+        <div class="kpi"><div class="lbl">Realizado</div><div class="val ${cls(won)}">${M(won, { signed: 1 })}</div></div>
       </div>
       ${zero ? `<div class="preview"><div class="tax-line"><span>Precio de venta para ganar 0 €</span><b>${zero.text}</b></div>
         ${zero.gap !== null ? `<div class="tax-line"><span>Desde el precio actual (${cur(priceOf(a).price, a.currency)})</span><b class="${zero.gap > 0 ? 'neg' : 'pos'}">${zero.gap > 0 ? 'falta subir' : 'puede bajar'} ${pct(Math.abs(zero.gap)).replace('+', '')}</b></div>` : ''}

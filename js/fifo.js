@@ -169,6 +169,7 @@
           assetType: asset.type || 'Acción', date: op.date, year: +op.date.slice(0, 4), qty: soldQty,
           gross: gross * ratio, fee, tax, proceeds, cost: costBasis,
           gain, deferred, computable: gain + deferred,
+          real: gain + parts.reduce((t, p) => t + num(p.washAdj), 0), // dinero de verdad: sin las pérdidas que Hacienda sumó al coste
           matches: parts.map((p) => ({ buyOpId: p.opId, buyDate: p.date, qty: p.qty, cost: p.cost, washAdj: p.washAdj })),
           wash,
         });

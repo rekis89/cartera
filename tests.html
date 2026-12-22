@@ -204,6 +204,13 @@
     if (FIFO.breakEven({ open: false }, {}) !== null) throw new Error('cerrada');
   });
 
+  t('Ganancia real por venta: la pérdida aplazada no se cuenta dos veces', () => {
+    const r = FIFO.compute({ assets: [{ id: 'w', ticker: 'W', type: 'Acción', currency: 'EUR' }], ops: [
+      buy('w', '2024-11-01', 10, 100), sell('w', '2024-12-20', 10, 80), buy('w', '2025-01-10', 10, 80), sell('w', '2025-06-01', 10, 90),
+    ] });
+    eq(r.sales[0].real, -200); eq(r.sales[0].computable, 0); eq(r.sales[1].real, 100); eq(r.sales[1].computable, -100);
+  });
+
   t('CSV: números en formato español e inglés', () => {
     eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
     eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);
