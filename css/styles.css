@@ -447,3 +447,5 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .rate { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .delta .rate { font-size: inherit; }
 .gains-rate { margin-top: 2px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.asset-card .won { padding-top: 10px; border-top: 1px dashed var(--border); }
+.bg-won { white-space: nowrap; font-variant-numeric: tabular-nums; margin-right: 8px; }

@@ -1721,6 +1721,16 @@
     if (seg === 'closed') list = list.filter((a) => state(a) === 'closed');
     const curs = [...new Set(S.data.assets.map((a) => a.currency).filter((c) => c && c !== 'EUR'))];
     const fx = S.data.settings.fxRates;
+    // Lo ganado o perdido con ventas y dividendos en el año elegido (el mismo año que en Resumen y Posiciones)
+    const years = gainYears(), y = years.length ? gainYear(years) : '', won = gains(y);
+    const wonLabel = (v) => `${v < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}`;
+    const wonText = (v, sold, cost) => `<span class="${cls(v)}">${M(v, { signed: 1 })} ${rate(sold, cost, 'span')}</span>`;
+    const wonRow = (a) => {
+      if (!years.length || !pos.has(a.id)) return '';
+      const g = won.assets.get(a.id);
+      const what = g ? [g.sales ? `${g.sales} ${g.sales === 1 ? 'venta' : 'ventas'}` : '', g.div ? 'dividendos' : ''].filter(Boolean).join(' y ') : '';
+      return `<div class="meta won"><span class="muted">${wonLabel(g ? g.total : 0)}</span><span class="price-cell">${g ? `<b>${wonText(g.total, g.total - g.div, g.cost)}</b><span class="price-note">${what}</span>` : '<span class="faint">sin ventas</span>'}</span></div>`;
+    };
     const card = (a) => {
       const p = pos.get(a.id); const st = state(a);
       const price = priceOf(a).price;
@@ -1732,6 +1742,7 @@
         ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="${dist > 0 ? 'neg' : 'pos'} small">(${pct(dist)})</span></span></div>` : ''}
         ${p && p.open ? `<div class="meta"><span class="muted">Posición</span><span>${qf(p.qty)} acc. · ${M(p.value ?? p.cost)}</span></div>` : ''}
         ${p && p.open && p.unrealized !== null ? `<div class="meta"><span class="muted">Latente</span><span class="${cls(p.unrealized)}">${M(p.unrealized, { signed: 1 })} ${rate(p.unrealized, p.cost, 'span')}</span></div>` : ''}
+        ${wonRow(a)}
         ${a.notes ? `<div class="notes">${esc(a.notes)}</div>` : ''}
       </div>`;
     };
@@ -1739,8 +1750,10 @@
     const groups = [...brokerOrder(), ''].map((b) => [b, list.filter((a) => assetBroker(a.id) === b)]).filter(([b, l]) => l.length || (b && seg === 'all'));
     const group = ([b, l]) => {
       const t = totals(l.map((a) => pos.get(a.id)).filter(Boolean)), n = t.open.length;
+      const g = l.map((a) => won.assets.get(a.id)).filter(Boolean).reduce((s, r) => ({ n: s.n + 1, total: s.total + r.total, sold: s.sold + r.total - r.div, cost: s.cost + r.cost }), { n: 0, total: 0, sold: 0, cost: 0 });
       return `<details class="broker-group" data-group="${esc(b)}" ${S.ui.folded.has(b) ? '' : 'open'}>
         <summary><span class="bg-name">${esc(b || 'Sin bróker')}</span><span class="faint small">${l.length} ${l.length === 1 ? 'activo' : 'activos'}${n ? ` · ${n} en cartera` : ''}</span><span class="grow"></span>
+          ${g.n ? `<span class="bg-won small"><span class="muted">${wonLabel(g.total)}</span> ${wonText(g.total, g.sold, g.cost)}</span>` : ''}
           ${n ? `<span class="bg-sum"><b>${M(t.value)}</b> <span class="small ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })}${t.unrealPct === null ? '' : ' · ' + pct(t.unrealPct)}</span></span>` : ''}</summary>
         ${!b ? '<p class="hint">Abre cada uno y pulsa «Editar activo» para decir de qué bróker es.</p>' : ''}
         ${l.length ? `<div class="asset-grid">${l.map(card).join('')}</div>` : `<div class="row gap" style="flex-wrap:wrap"><span class="muted">Aún no hay activos en este bróker.</span><button class="btn ghost sm" data-new-in="${esc(b)}">Añadir activo</button></div>`}
@@ -1756,6 +1769,8 @@
       <button class="btn ghost sm" id="newBroker">Nuevo bróker</button>
       <button class="btn primary sm" data-act="new-asset"><i class="ic ic-plus"></i>Nuevo activo</button>
     </div>
+    ${years.length ? `<div class="toolbar asset-years"><span class="muted small">Ganado o perdido en</span>
+      <div class="seg" id="assetYears" role="group" aria-label="Año de lo ganado o perdido">${[...years, ''].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Total'}</button>`).join('')}</div></div>` : ''}
     ${curs.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Tipos de cambio actuales<span class="sub">Para valorar tus posiciones en divisa · ${S.data.settings.fxDate ? 'BCE ' + fd(S.data.settings.fxDate) : 'introdúcelos o descárgalos'}</span></h3>
       <button class="btn ghost sm" id="fxUpdate"><i class="ic ic-sync"></i>Actualizar BCE</button></div>
       <div class="row gap" style="flex-wrap:wrap">${curs.map((c) => `<label class="field" style="width:150px"><span>${c} por 1 €</span><input data-fx="${c}" value="${toInput(fx[c])}" inputmode="decimal"></label>`).join('')}</div></div>` : ''}
@@ -1763,6 +1778,7 @@
   }
   afterRender.activos = () => {
     $$('#assetSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.assetSeg = b.dataset.seg; render(); }));
+    $$('#assetYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
     const all = $$('.broker-group'), fold = $('#foldAll');
     const label = () => { if (fold) fold.textContent = all.every((d) => !d.open) ? 'Desplegar todo' : 'Plegar todo'; };
     all.forEach((d) => d.addEventListener('toggle', () => { d.open ? S.ui.folded.delete(d.dataset.group) : S.ui.folded.add(d.dataset.group); label(); }));
