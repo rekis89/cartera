@@ -987,8 +987,16 @@
     const divs = S.result.dividends.filter((d) => d.assetId === assetId);
     const ops = FIFO.sortOps(S.data.ops.filter((o) => o.assetId === assetId || o.toAssetId === assetId)).reverse();
     const lots = p ? p.lots : [], zero = p && p.open ? zeroPrice(p) : null;
-    const won = sales.reduce((t, s) => t + s.real, 0);
-    modal(`
+    const soldYears = [...new Set(sales.map((s) => s.year))].sort((x, y) => y - x);
+    /** Lo realizado: en total, el dinero real; por año, lo que cuenta para Hacienda. Si no coinciden, se ven los dos. */
+    const wonHtml = (year) => {
+      const list = sales.filter((s) => !year || s.year === year);
+      const real = list.reduce((t, s) => t + s.real, 0), tax = list.reduce((t, s) => t + s.computable, 0);
+      const main = year ? tax : real, same = Math.abs(real - tax) < 0.005;
+      const note = same ? '' : year ? `para Hacienda · en dinero real ${M(real, { signed: 1 })}` : `en dinero real · para Hacienda, de momento, ${M(tax, { signed: 1 })}`;
+      return `<div class="val ${cls(main)}">${M(main, { signed: 1 })}</div><div class="delta muted">${sales.length ? `${list.length} ${list.length === 1 ? 'venta' : 'ventas'}` : 'sin ventas'}${note ? `<br>${note}` : ''}</div>`;
+    };
+    const dlg = modal(`
       <header class="modal-head"><div class="tk grow">${badge(a)}<div><h2>${esc(a.ticker)} <span class="muted" style="font-weight:400">· ${esc(a.name || '')}</span></h2>
         <div class="tk-sub">${esc([a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div></div></div>
         <button class="icon-btn" data-close>✕</button></header>
@@ -996,7 +1004,7 @@
         <div class="kpi"><div class="lbl">Cantidad</div><div class="val">${qf(p ? p.qty : 0)}</div></div>
         <div class="kpi"><div class="lbl">Coste medio FIFO</div><div class="val">${M(p ? p.avgCost : 0)}</div></div>
         <div class="kpi"><div class="lbl">Latente</div><div class="val ${cls(p && p.unrealized)}">${p && p.unrealized !== null ? M(p.unrealized, { signed: 1 }) : '—'}</div></div>
-        <div class="kpi"><div class="lbl">Realizado</div><div class="val ${cls(won)}">${M(won, { signed: 1 })}</div></div>
+        <div class="kpi"><div class="lbl won-head"><span>Realizado</span>${soldYears.length ? `<select id="wonYear" aria-label="Año de lo realizado"><option value="">Total</option>${soldYears.map((y) => `<option>${y}</option>`).join('')}</select>` : ''}</div><div id="wonBox">${wonHtml(0)}</div></div>
       </div>
       ${zero ? `<div class="preview"><div class="tax-line"><span>Precio de venta para ganar 0 €</span><b>${zero.text}</b></div>
         ${zero.gap !== null ? `<div class="tax-line"><span>Desde el precio actual (${cur(priceOf(a).price, a.currency)})</span><b class="${zero.gap > 0 ? 'neg' : 'pos'}">${zero.gap > 0 ? 'falta subir' : 'puede bajar'} ${pct(Math.abs(zero.gap)).replace('+', '')}</b></div>` : ''}
@@ -1014,12 +1022,17 @@
         ${lots.map((l) => `<tr><td>${fd(l.date)}${l.via ? ' <span class="pill transfer" title="Llegó por traspaso: conserva la fecha y el coste originales">traspaso</span>' : ''}</td><td class="num">${qf(l.qty)}</td><td class="num">${M(l.unit)}</td><td class="num">${M(l.cost)}</td><td class="num">${l.washAdj > 0.005 ? M(l.washAdj) : '—'}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Sin acciones en cartera.</p>'}</div>
       ${sales.length ? `<div><h3 style="margin:6px 0 8px;font-size:14px">Ventas</h3><div class="table-wrap"><table><thead><tr><th>Fecha</th><th class="num">Acciones</th><th class="num">Transmisión</th><th class="num">Adquisición</th><th class="num">Computable</th></tr></thead><tbody>
-        ${sales.map((s) => `<tr><td>${fd(s.date)}</td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num ${cls(s.computable)}">${M(s.computable, { signed: 1 })}${s.deferred > 0.005 ? ' <span class="pill warn" title="Pérdida diferida por la regla de los dos meses">2M</span>' : ''}</td></tr>`).join('')}
+        ${sales.map((s) => `<tr data-sold="${s.year}"><td>${fd(s.date)}</td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num ${cls(s.computable)}">${M(s.computable, { signed: 1 })}${s.deferred > 0.005 ? ' <span class="pill warn" title="Pérdida diferida por la regla de los dos meses">2M</span>' : ''}</td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
       ${divs.length ? `<p class="muted small">Dividendos cobrados: ${divs.length} · bruto ${M(divs.reduce((s, d) => s + d.gross, 0))} · neto ${M(divs.reduce((s, d) => s + d.net, 0))}</p>` : ''}
       <div><h3 style="margin:6px 0 8px;font-size:14px">Operaciones</h3>${opsTable(ops, false)}</div>
       ${a.notes ? `<div class="preview"><b>Notas:</b> ${esc(a.notes)}</div>` : ''}
     `, { wide: true });
+    const pick = $('#wonYear', dlg);
+    if (pick) pick.addEventListener('change', () => {
+      $('#wonBox', dlg).innerHTML = wonHtml(+pick.value);
+      $$('[data-sold]', dlg).forEach((tr) => tr.classList.toggle('hidden', !!pick.value && tr.dataset.sold !== pick.value));
+    });
   }
 
   /* ===================== VISTA: OPERACIONES ===================== */

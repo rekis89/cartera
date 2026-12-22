@@ -407,3 +407,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .words dl { margin: 10px 0 0; }
 .words dt { font-weight: 600; font-size: 13px; }
 .words dd { margin: 2px 0 10px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+
+/* Realizado por año, en la ficha del activo */
+.won-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 6px; }
+.won-head select { width: auto; min-width: 68px; flex: none; padding: 3px 4px 3px 7px; font-size: 13px; font-weight: 600; border-radius: 8px; }
