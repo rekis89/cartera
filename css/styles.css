@@ -463,6 +463,19 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; } .lg-1 { background: var(--series-1); } .lg-2 { background: var(--series-2); }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.chart .line.ln-1 { stroke: var(--series-1); stroke-width: 2.4; } .chart .line.ln-2 { stroke: var(--series-2); } .chart .line.ln-0 { stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; } .chart .dot.ln-1 { fill: var(--series-1); } .chart .dot.ln-2 { fill: var(--series-2); } .chart .dot.ln-0 { fill: var(--muted); }
+.evo-legend { flex-wrap: wrap; gap: 6px 22px; font-size: 13px; }
+.evo-legend b { color: var(--text); font-variant-numeric: tabular-nums; }
+.evo-legend i, .chart-tip .ln { display: inline-block; width: 16px; height: 0; border-radius: 0; border-top: 3px solid var(--series-1); }
+.evo-legend .ln-2, .chart-tip .ln-2 { border-top-color: var(--series-2); } .evo-legend .ln-0, .chart-tip .ln-0 { border-top: 2px dashed var(--muted); }
+.evo-tip { display: grid; grid-template-columns: 16px auto auto; align-items: center; gap: 3px 8px; margin-top: 4px; } .evo-tip b { text-align: right; font-variant-numeric: tabular-nums; }
+.evo .hint { margin: 0; }
+@media (max-width: 600px) {
+  #evoSeg { display: flex; width: 100%; flex-wrap: nowrap; } #evoSeg button { flex: 1 1 auto; padding: 7px 4px; white-space: nowrap; }
+  .evo-table th, .evo-table td { padding-left: 4px; padding-right: 4px; font-size: 12px; } .evo-table th { white-space: normal; font-size: 10px; letter-spacing: 0; vertical-align: bottom; }
+}
 .month-nav .icon-btn { font-size: 20px; line-height: 1; }
 .month-nav .icon-btn:disabled { opacity: .35; cursor: default; }
 .toolbar .month-nav select { min-width: 124px; font-weight: 600; }

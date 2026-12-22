@@ -453,8 +453,7 @@
   const sameCodes = (x, y) => JSON.stringify(Object.entries(x).sort()) === JSON.stringify(Object.entries(y).sort());
   const typing = () => { const e = document.activeElement; return !!(e && /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && $('#view').contains(e)); };
 
-  async function cachedQuotes(session) {
-    const v = Vault.Store.quotes();
+  async function cached(session, v) {
     try { return v ? await session.decrypt(v) : null; } catch (e) { return null; } // de otra contraseña: se piden de nuevo
   }
   /** Trae los precios. `fresh`: la cartera abierta es la última versión, así que se pueden completar códigos. */
@@ -466,6 +465,7 @@
     catch (e) { return; } // sin conexión: siguen los últimos precios conocidos, con su fecha
     if (S.session !== session) return;
     const changed = takeQuotes(quotes);
+    syncHist();
     let adopted = 0;
     if (fresh && !S.syncing) {
       const map = (codes && codes.vault) || {};
@@ -475,6 +475,18 @@
     if (adopted) return commit();
     if (changed) { recompute(); if (!typing()) render(); }
     scheduleCodes();
+  }
+  /** Trae el historial diario (para la gráfica de evolución) si es más antiguo que los precios. */
+  const histCfg = () => Object.assign({}, quotesCfg(), { path: 'historial.json' });
+  async function syncHist() {
+    if (!S.quotes || S.demo || !ghReady() || (S.hist && S.hist.generado >= S.quotes.generado)) return;
+    const session = S.session;
+    let got = null;
+    try { got = await Vault.GitHub.get(histCfg()); } catch (e) { return; } // sin conexión: sigue el que había
+    if (S.session !== session || !got || !got.vault.series || (S.hist && S.hist.generado === got.vault.generado)) return;
+    S.hist = got.vault;
+    session.encrypt(S.hist).then((v) => { if (S.session === session) Vault.Store.saveHist(v); });
+    if (S.view === 'resumen' && !$('dialog[open]')) render();
   }
   /** Se queda con los precios recibidos (y los guarda cifrados). Devuelve si han cambiado. */
   function takeQuotes(got) {
@@ -521,6 +533,7 @@
         if (S.session !== session) return;
         if (!got || !(got.vault.generado > last)) continue;
         if (takeQuotes(got)) { recompute(); if (!typing()) render(); }
+        syncHist();
         return pricesDone(got.vault);
       }
       toast('Los precios están tardando más de lo normal. Aparecerán solos cuando lleguen; si no, vuelve a intentarlo.', true);
@@ -639,7 +652,7 @@
     opts = opts || {};
     S.session = session; S.demo = !!opts.demo; S.data = migrate(data);
     S.lastVault = opts.vault || null; S.ghSha = null; S.codes = null;
-    S.quotes = S.demo ? null : await cachedQuotes(session);
+    [S.quotes, S.hist] = S.demo ? [null, demoHistory(S.data, today())] : await Promise.all([cached(session, Vault.Store.quotes()), cached(session, Vault.Store.hist())]);
     $('#lock').classList.add('hidden');
     $('#app').classList.remove('hidden');
     $('#demoBanner').classList.toggle('hidden', !S.demo);
@@ -654,7 +667,7 @@
   function lock() {
     flush();
     clearTimeout(syncTimer); syncTimer = null; clearTimeout(codesTimer); codesTimer = null;
-    S.quotes = null; S.codes = null;
+    S.quotes = null; S.hist = null; S.evo = null; S.codes = null;
     S.accessCfg = null; S.dirty = false;
     S.session = null; S.data = null; S.result = null; S.tax = null; S.demo = false;
     $('#view').innerHTML = '';
@@ -949,6 +962,65 @@
     }
   }
 
+  /* ---------------- Evolución: lo que valía cada día ---------------- */
+  /** Serie diaria (se recalcula solo si cambian las operaciones, los precios o el historial). */
+  function evolution() {
+    if (!S.hist || !S.data.ops.length) return null;
+    if (!S.evo || S.evo.result !== S.result || S.evo.hist !== S.hist) {
+      const fx = S.data.settings.fxRates;
+      const e = Evolution.build({ assets: S.data.assets, ops: S.data.ops, hist: S.hist, today: today(), value: totals().value,
+        codeOf: S.demo ? (a) => a.id : undefined,
+        priceNow: (a) => { const r = a.currency && a.currency !== 'EUR' ? fx[a.currency] || a.fxNow : 1; return r ? priceOf(a).price / r : 0; } });
+      S.evo = { result: S.result, hist: S.hist, ...e, months: Evolution.months(e.days) };
+    }
+    return S.evo.days.length > 1 ? S.evo : null;
+  }
+  function evoPeriods(e) {
+    const y = thisYear(), start = e.days[0].date;
+    return [['1m', '1 mes', FIFO.addMonths(today(), -1), 'en el último mes'], ['3m', '3 meses', FIFO.addMonths(today(), -3), 'en 3 meses'], ['y', String(y), `${y - 1}-12-31`, 'en ' + y],
+      ['12m', '1 año', FIFO.addMonths(today(), -12), 'en un año'], ['', 'Todo', null, 'desde el principio']].filter((p) => !p[2] || p[2] > start);
+  }
+  function evoNow(e) {
+    const list = evoPeriods(e), p = list.find((x) => x[0] === (S.ui.evo || '')) || list[list.length - 1];
+    return { list, p, r: Evolution.period(e.days, p[2]) };
+  }
+  function evoCard() {
+    const e = evolution();
+    if (!e) return '';
+    const { list, p, r } = evoNow(e), world = r.worldGain !== null, last = r.points[r.points.length - 1], diff = r.gain - r.worldGain, name = esc(S.hist.nombre || 'fondo mundial');
+    const per = (v) => `${pct(v)} <span class="muted small">${r.yearly ? 'al año' : p[3]}</span>`;
+    const putName = p[2] ? 'Valor al empezar más lo puesto' : 'Lo que has puesto';
+    return `<div class="card gains evo">
+      <div class="card-head"><h3>Evolución de tu cartera<span class="sub">Lo que vale cada día, comparado con lo que has puesto y con un fondo del mundo entero</span></h3>
+        <div class="seg" id="evoSeg" role="group" aria-label="Periodo">${list.map((x) => `<button data-p="${x[0]}" class="${x === p ? 'on' : ''}" aria-pressed="${x === p}">${x[1]}</button>`).join('')}</div></div>
+      <div class="gains-row">
+        <div><div class="gains-total ${cls(r.gain)}">${M(r.gain, { signed: 1 })}</div><div class="muted small">${r.gain < -0.005 ? 'Perdido' : 'Ganado'} ${p[3]}, con lo vendido y lo que aún tienes</div></div>
+        <dl class="gains-parts">
+          <div><dt>Tu rentabilidad</dt><dd class="${cls(r.rate)}">${per(r.rate)}</dd></div>
+          ${world ? `<div><dt>El fondo mundial</dt><dd class="${cls(r.worldRate)}">${per(r.worldRate)}</dd></div>
+          <div><dt>Comparado con el fondo</dt><dd>${Math.abs(diff) < 1 ? 'Igual' : `${M(Math.abs(diff))} <span class="muted small">${diff > 0 ? 'más que con él' : 'menos que con él'}</span>`}</dd></div>` : ''}
+        </dl></div>
+      <div class="legend evo-legend"><span><i class="ln-1"></i>Tu cartera <b>${M(last.value)}</b></span><span><i class="ln-0"></i>${putName} <b>${M(last.put)}</b></span>${world ? `<span><i class="ln-2"></i>En el fondo mundial <b>${M(last.world)}</b></span>` : ''}</div>
+      <div class="chart" id="chEvo"></div>
+      ${world ? `<p class="hint">El fondo mundial es el ${name}: el mismo dinero, puesto y sacado los mismos días que tú. Los porcentajes tienen en cuenta cuándo entró y salió cada euro.</p>` : ''}
+      ${e.approx.length ? `<p class="hint">Sin precio guardado algunos días, que van aproximados: ${e.approx.map((a) => `${esc(a.ticker)} (${a.days} ${a.days === 1 ? 'día' : 'días'})`).join(', ')}.</p>` : ''}
+      <details id="evoMonths" ${S.ui.evoOpen ? 'open' : ''}><summary>Ver mes a mes</summary><div class="table-wrap"><table class="evo-table">
+        <thead><tr><th>Mes</th><th class="num">Ganado</th><th class="num">%</th><th class="num">Puesto o sacado</th><th class="num">Valía al acabar</th></tr></thead>
+        <tbody>${e.months.map((x) => `<tr><td class="nowrap">${monthName(x.month + '-01')}</td><td class="num ${cls(x.gain)}">${M(x.gain, { signed: 1 })}</td><td class="num ${cls(x.gain)}">${pct(x.rate)}</td><td class="num">${M(x.flow, { signed: 1 })}</td><td class="num">${M(x.value)}</td></tr>`).join('')}</tbody></table></div></details>
+    </div>`;
+  }
+  function bindEvo() {
+    const e = evolution(), box = $('#chEvo');
+    if (!e || !box) return;
+    const { r } = evoNow(e), world = r.worldGain !== null;
+    const series = [{ key: 'put', cls: 'ln-0', step: true }, ...(world ? [{ key: 'world', cls: 'ln-2' }] : []), { key: 'value', cls: 'ln-1' }];
+    const row = (c, label, v) => `<i class="ln ${c}"></i><span>${label}</span><b class="money">${money(v)}</b>`;
+    Charts.lines(box, r.points, series, { label: 'Evolución del valor de la cartera',
+      tip: (p, date) => `<b>${date}</b><div class="evo-tip">${row('ln-1', 'Tu cartera', p.value)}${row('ln-0', 'Puesto', p.put)}${world ? row('ln-2', 'Fondo mundial', p.world) : ''}</div>` });
+    $$('#evoSeg button').forEach((b) => { b.onclick = () => { S.ui.evo = b.dataset.p; render(); }; });
+    $('#evoMonths').ontoggle = (ev) => { S.ui.evoOpen = ev.target.open; };
+  }
+
   /* ===================== VISTA: RESUMEN ===================== */
   function viewResumen() {
     if (!S.data.ops.length) {
@@ -977,6 +1049,7 @@
       <div class="kpi"><div class="lbl">Comisiones e impuestos pagados</div><div class="val">${M(t.fees)}</div>
         <div class="delta muted">histórico total</div></div>
     </div>
+    ${evoCard()}
     ${gainsCard(false)}
     ${propsCard()}
     <div class="grid-2">
@@ -998,6 +1071,7 @@
   afterRender.resumen = () => {
     bindGains();
     if (!S.data.ops.length) return;
+    bindEvo();
     const tt = $('#toTargets'); if (tt) tt.addEventListener('click', () => { S.ui.toTargets = true; });
     Charts.area($('#chInvested'), S.result.invested, { label: 'Capital invertido' });
     const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r, cost: S.result.sales.reduce((t, s) => t + (s.year === r.year ? s.cost : 0), 0) }));

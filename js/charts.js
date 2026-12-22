@@ -183,7 +183,66 @@
     hit.addEventListener('mouseleave', () => { hideTip(); cross.style.display = 'none'; dot.style.display = 'none'; });
   }
 
+  /**
+   * Líneas de una serie temporal con cruceta y tooltip. points = [{date, [key]: número o null}],
+   * series = [{key, cls, step}] (step: escalones, para lo que solo cambia algunos días).
+   */
+  function lines(container, points, series, opts) {
+    opts = opts || {};
+    container.innerHTML = '';
+    if (points.length < 2) { container.innerHTML = `<div class="chart-empty">${opts.empty || 'Aún no hay días suficientes'}</div>`; return; }
+    const W = container.clientWidth || 720, H = opts.height || 280, m = { t: 14, r: 12, b: 26, l: 52 };
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': opts.label || '' }, container);
+    const all = series.flatMap((s) => points.map((p) => p[s.key])).filter((v) => typeof v === 'number');
+    const ticks = niceTicks(Math.min(...all), Math.max(...all), 4), y0 = ticks[0], y1 = ticks[ticks.length - 1];
+    const time = (d) => Date.parse(d + 'T00:00:00Z'), t0 = time(points[0].date), t1 = time(points[points.length - 1].date);
+    const x = (d) => m.l + (W - m.l - m.r) * ((time(d) - t0) / (t1 - t0));
+    const y = (v) => m.t + (H - m.t - m.b) * (1 - (v - y0) / (y1 - y0));
+    for (const tk of ticks) {
+      el('line', { x1: m.l, x2: W - m.r, y1: y(tk), y2: y(tk), class: tk === 0 ? 'axis' : 'grid' }, svg);
+      const tx = el('text', { x: m.l - 8, y: y(tk) + 4, 'text-anchor': 'end', class: 'tick money' }, svg); tx.textContent = short(tk);
+    }
+    // Fechas: días si el periodo es corto; si no, primeros de mes repartidos
+    const span = (t1 - t0) / 86400000, room = Math.max(2, Math.floor((W - m.l - m.r) / 78)), marks = [];
+    if (span <= 70) { const step = Math.max(1, Math.ceil(span / room)); for (let i = 0; i <= span; i += step) marks.push(new Date(t0 + i * 86400000)); }
+    else {
+      const step = [1, 2, 3, 6, 12, 24, 60].find((k) => span / 30.4 / k <= room) || 120, a = new Date(t0);
+      for (let k = a.getUTCFullYear() * 12 + a.getUTCMonth() + 1; ; k++) { const d = new Date(Date.UTC(Math.floor(k / 12), k % 12, 1)); if (+d > t1) break; if (k % step === 0) marks.push(d); }
+    }
+    for (const d of marks) {
+      const xx = x(d.toISOString().slice(0, 10));
+      const tx = el('text', { x: xx, y: H - 8, 'text-anchor': xx > W - 40 ? 'end' : xx < m.l + 20 ? 'start' : 'middle', class: 'tick' }, svg);
+      tx.textContent = d.toLocaleDateString('es-ES', span <= 70 ? { day: 'numeric', month: 'short', timeZone: 'UTC' } : { month: 'short', year: '2-digit', timeZone: 'UTC' }).replace('.', '');
+    }
+    const dots = [];
+    for (const s of series) {
+      let d = '', on = false;
+      for (const p of points) {
+        const v = p[s.key];
+        if (typeof v !== 'number') { on = false; continue; }
+        d += on ? (s.step ? `H${x(p.date).toFixed(1)}V${y(v).toFixed(1)}` : `L${x(p.date).toFixed(1)},${y(v).toFixed(1)}`) : `M${x(p.date).toFixed(1)},${y(v).toFixed(1)}`;
+        on = true;
+      }
+      el('path', { d, class: 'line ' + s.cls }, svg);
+    }
+    const cross = el('line', { y1: m.t, y2: H - m.b, class: 'crosshair', style: 'display:none' }, svg);
+    for (const s of series) dots.push(el('circle', { r: 4.5, class: 'dot ' + s.cls, style: 'display:none' }, svg));
+    const hit = el('rect', { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: 'transparent', style: 'touch-action:pan-y' }, svg);
+    const move = (e) => {
+      const rect = svg.getBoundingClientRect(), k = ((e.clientX - rect.left) * (W / rect.width) - m.l) / (W - m.l - m.r), want = t0 + k * (t1 - t0);
+      let lo = 0, hi = points.length - 1;
+      while (hi - lo > 1) { const c = (lo + hi) >> 1; if (time(points[c].date) <= want) lo = c; else hi = c; }
+      const p = want - time(points[lo].date) < time(points[hi].date) - want ? points[lo] : points[hi], xx = x(p.date);
+      cross.setAttribute('x1', xx); cross.setAttribute('x2', xx); cross.style.display = '';
+      series.forEach((s, i) => { const ok = typeof p[s.key] === 'number'; dots[i].style.display = ok ? '' : 'none'; if (ok) { dots[i].setAttribute('cx', xx); dots[i].setAttribute('cy', y(p[s.key])); } });
+      showTip(opts.tip(p, fmtDate(p.date)), e.clientX, e.clientY);
+    };
+    const out = () => { hideTip(); cross.style.display = 'none'; dots.forEach((c) => (c.style.display = 'none')); };
+    hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
+    hit.addEventListener('pointerleave', out); hit.addEventListener('pointercancel', out);
+  }
+
   function fmtDate(d) { const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y}`; }
 
-  root.Charts = { bars, stack, area, hideTip };
+  root.Charts = { bars, stack, area, lines, hideTip };
 })(window);

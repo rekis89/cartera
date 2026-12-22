@@ -42,6 +42,14 @@ jobs:
           git fetch --depth 1 origin precios && git show FETCH_HEAD:precios.json > "$RUNNER_TEMP/anterior.json" || echo '{}' > "$RUNNER_TEMP/anterior.json"
           mkdir "$RUNNER_TEMP/salida"
           python3 precios/actualizar.py precios/activos.json "$RUNNER_TEMP/anterior.json" "$RUNNER_TEMP/salida/precios.json"
+      - name: Historial de precios (para la gráfica de evolución)
+        if: steps.horario.outputs.toca == 'si'
+        run: | # si algo falla, se conserva el historial anterior y los precios de hoy se publican igual
+          H="$RUNNER_TEMP/historial.json"
+          git show FETCH_HEAD:historial.json > "$H" 2>/dev/null || echo '{}' > "$H"
+          timeout 180 python3 precios/historial.py precios/activos.json "$RUNNER_TEMP/salida/precios.json" "$H" "$RUNNER_TEMP/nuevo.json" \
+            && mv "$RUNNER_TEMP/nuevo.json" "$H" || echo "::warning::El historial no se ha podido actualizar"
+          if [ "$(head -c 2 "$H")" != "{}" ] && [ -s "$H" ]; then cp "$H" "$RUNNER_TEMP/salida/historial.json"; fi
       - name: Guardar en la rama «precios» (un solo commit, sin llenar el historial de la cartera)
         if: steps.horario.outputs.toca == 'si'
         env:
@@ -49,6 +57,6 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/salida"
           git init -q
-          git add precios.json
+          git add .
           git -c user.name=precios -c user.email=precios@users.noreply.github.com commit -qm "Precios actualizados"
           git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/precios

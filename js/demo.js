@@ -1,6 +1,28 @@
 /* Datos de ejemplo (ficticios) para explorar la aplicación sin tocar tus datos. */
 (function (root) {
   'use strict';
+  /** Historial ficticio: une los precios de las operaciones de ejemplo con pequeñas subidas y bajadas. */
+  root.demoHistory = function (state, today) {
+    const day = 86400000, t = (d) => Date.parse(d + 'T00:00:00Z'), end = t(today), first = Math.min(...state.ops.map((o) => t(o.date)));
+    const dias = [], series = {};
+    for (let d = first; d <= end; d += day) dias.push(new Date(d).toISOString().slice(0, 10));
+    state.assets.forEach((a, n) => {
+      const mine = state.ops.filter((o) => o.assetId === a.id), split = (d) => mine.reduce((k, o) => (o.type === 'split' && t(o.date) > d ? k * o.ratio : k), 1);
+      const pts = mine.filter((o) => o.price).map((o) => [t(o.date), o.price / o.fx / split(t(o.date))]).sort((x, y) => x[0] - y[0]);
+      if (!pts.length) return;
+      if (a.id === 'a-vwce') pts.unshift([first, 82]);
+      pts.push([end, a.price / (a.currency === 'EUR' ? 1 : state.settings.fxRates[a.currency])]);
+      series[a.id] = dias.map((d) => {
+        const x = t(d); let i = 0;
+        if (x < pts[0][0]) return null;
+        while (i < pts.length - 2 && pts[i + 1][0] <= x) i++;
+        const [x0, p0] = pts[i], [x1, p1] = pts[i + 1], k = x1 > x0 ? (x - x0) / (x1 - x0) : 0, w = x / day + n * 37;
+        return (p0 + (p1 - p0) * k) * (1 + Math.min(k, 1 - k, 0.25) * (0.16 * Math.sin(w / 23) + 0.1 * Math.sin(w / 7.3) + 0.05 * Math.sin(w / 2.1)));
+      });
+    });
+    return { indice: 'a-vwce', nombre: 'Vanguard FTSE All-World', dias, series };
+  };
+
   root.demoState = function () {
     const assets = [
       { id: 'a-san', ticker: 'SAN', name: 'Banco Santander', isin: 'ES0113900J37', type: 'Acción', currency: 'EUR', price: 4.45, sector: 'Banca' },

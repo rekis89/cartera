@@ -71,7 +71,7 @@ En unos minutos, cualquier dispositivo que abra la web pedirá solo la contrase�
 
 Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cada día a las 7:00 y a las 19:00 (hora de España). Se configura una vez en el repositorio **privado**:
 
-1. Copia `precios/actualizar.py` de este repositorio a `precios/actualizar.py` del privado, y `precios/precios.yml` a `.github/workflows/precios.yml`.
+1. Copia `precios/actualizar.py` y `precios/historial.py` de este repositorio a la carpeta `precios/` del privado, y `precios/precios.yml` a `.github/workflows/precios.yml`.
 2. En la app, edita cada activo y escribe su **código de Yahoo Finance** (`SAP.DE`, `SAN.MC`, `BTC-EUR`…). La app mantiene sola la lista `precios/activos.json`.
 
 - El botón ↻ de arriba a la derecha los pide **en el momento**: lanza esa misma tarea y espera el resultado (menos de un minuto, normalmente). Usa la llave que ya tienes, sin más permisos.
@@ -81,6 +81,14 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 - Yahoo da el valor de los fondos con unos días de retraso. Si la gestora permite consultarlo, puedes añadir al repositorio privado un `precios/gestoras.py` con `FONDOS = {código de Yahoo: …}` y `consultar(código)`, que devuelve `{"p": precio, "f": "AAAA-MM-DD", "m": "EUR", "n": nombre, "o": gestora}`. Se usa el más reciente de los dos.
 - Yahoo no es un servicio oficial para esto: si falla, se conserva el último precio con su fecha y la app avisa.
 - En el repositorio privado quedan **sin cifrar** los tickers, sus códigos y los precios. Nunca las cantidades ni las operaciones.
+
+## Evolución de la cartera
+
+Resumen dibuja lo que valía la cartera cada día, lo que habías puesto (compras menos ventas y dividendos) y lo que tendrías con el mismo dinero, los mismos días, en un fondo mundial.
+
+- Los cierres los guarda la misma tarea de precios, con `precios/historial.py`, en `historial.json` de la rama `precios` del repositorio privado. En su cabecera se elige desde qué día (`DESDE`) y el fondo con el que se compara (`INDICE`).
+- Los días sin cierre guardado se estiman con los precios de tus operaciones, y la tarjeta dice cuáles son.
+- La rentabilidad es la ponderada por dinero (TIR): cuenta cuándo entró y salió cada euro. Va al año si el periodo dura un año o más. No incluye cuentas de fondeo ni el dinero de Money.
 
 ## Precio para ganar 0 €
 
@@ -162,6 +170,7 @@ Sin dependencias ni compilación. Para cambiar algo, edita los ficheros y súbel
 | `js/fifo.js` | Motor FIFO, regla de 2 meses, tramos y compensaciones (si cambian los tramos, edita `brackets()`) |
 | `js/vault.js` | Cifrado, almacenamiento, GitHub y tipos de cambio BCE |
 | `js/csv.js` | Importación/exportación CSV |
+| `js/evolution.js` | Valor de cada día, comparación con el fondo mundial y rentabilidad |
 | `js/charts.js` | Gráficos SVG |
 | `js/app.js` | Interfaz |
 | `css/styles.css` | Estilos y temas |

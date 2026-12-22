@@ -6,6 +6,7 @@
   'use strict';
 
   const STORAGE_KEY = 'cartera-fifo/vault';
+  const HIST_KEY = 'cartera-fifo/hist'; // historial de precios, también cifrado
   const QUOTES_KEY = 'cartera-fifo/precios'; // últimos precios recibidos, cifrados como la cartera
   const SYNC_KEY = 'cartera-fifo/synced'; // updatedAt de la última versión idéntica aquí y en GitHub
   const ITER = 600000;
@@ -73,9 +74,11 @@
   const Store = {
     load() { try { const s = localStorage.getItem(STORAGE_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; } },
     save(vault) { localStorage.setItem(STORAGE_KEY, JSON.stringify(vault)); },
-    clear() { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SYNC_KEY); localStorage.removeItem(QUOTES_KEY); },
+    clear() { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SYNC_KEY); localStorage.removeItem(QUOTES_KEY); localStorage.removeItem(HIST_KEY); },
     quotes() { try { return JSON.parse(localStorage.getItem(QUOTES_KEY)); } catch (e) { return null; } },
     saveQuotes(v) { try { localStorage.setItem(QUOTES_KEY, JSON.stringify(v)); } catch (e) { /* sin espacio: se volverán a pedir */ } },
+    hist() { try { return JSON.parse(localStorage.getItem(HIST_KEY)); } catch (e) { return null; } },
+    saveHist(v) { try { localStorage.setItem(HIST_KEY, JSON.stringify(v)); } catch (e) { /* sin espacio: se volverá a pedir */ } },
     synced() { return localStorage.getItem(SYNC_KEY); },
     setSynced(at) { if (at) localStorage.setItem(SYNC_KEY, at); else localStorage.removeItem(SYNC_KEY); },
   };
