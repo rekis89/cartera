@@ -84,7 +84,7 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 
 ## Evolución de la cartera
 
-Resumen dibuja lo que valía la cartera cada día, lo que habías puesto (compras menos ventas y dividendos) y lo que tendrías con el mismo dinero, los mismos días, en un fondo mundial.
+Resumen dibuja lo que valía la cartera cada día, lo que habías puesto (compras menos ventas y dividendos) y lo que tendrías con el mismo dinero, los mismos días, en un fondo mundial. Se pliega pulsando el título y se recuerda (`settings.evoFolded`).
 
 - Los cierres los guarda la misma tarea de precios, con `precios/historial.py`, en `historial.json` de la rama `precios` del repositorio privado. En su cabecera se elige desde qué día (`DESDE`) y el fondo con el que se compara (`INDICE`).
 - Los días sin cierre guardado se estiman con los precios de tus operaciones, y la tarjeta dice cuáles son.

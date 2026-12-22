@@ -1014,8 +1014,10 @@
     const { list, p, r } = evoNow(e), world = r.worldGain !== null, last = r.points[r.points.length - 1], diff = r.gain - r.worldGain, name = esc(S.hist.nombre || 'fondo mundial');
     const per = (v) => `${pct(v)} <span class="muted small">${r.yearly ? 'al año' : p[3]}</span>`;
     const putName = last.put < -0.005 ? 'Has sacado de más' : p[2] ? 'Valor al empezar más lo puesto' : 'Lo que has puesto';
+    const shut = !!S.data.settings.evoFolded, title = `<h3><button type="button" class="fold" id="evoFold" aria-expanded="${!shut}">Evolución de tu cartera</button>`;
+    if (shut) return `<div class="card gains evo shut"><div class="card-head">${title}</h3><span class="small"><span class="muted">${r.gain < -0.005 ? 'Perdido' : 'Ganado'} ${p[3]}</span> <b class="${cls(r.gain)}">${M(r.gain, { signed: 1 })}</b></span></div></div>`;
     return `<div class="card gains evo">
-      <div class="card-head"><h3>Evolución de tu cartera<span class="sub">Lo que vale cada día, comparado con lo que has puesto y con un fondo del mundo entero</span></h3>
+      <div class="card-head">${title}<span class="sub">Lo que vale cada día, comparado con lo que has puesto y con un fondo del mundo entero</span></h3>
         <div class="seg" id="evoSeg" role="group" aria-label="Periodo">${list.map((x) => `<button data-p="${x[0]}" class="${x === p ? 'on' : ''}" aria-pressed="${x === p}">${x[1]}</button>`).join('')}</div></div>
       <div class="gains-row">
         <div><div class="gains-total ${cls(r.gain)}">${M(r.gain, { signed: 1 })}</div><div class="muted small">${r.gain < -0.005 ? 'Perdido' : 'Ganado'} ${p[3]}, con lo vendido y lo que aún tienes</div></div>
@@ -1034,7 +1036,11 @@
     </div>`;
   }
   function bindEvo() {
-    const e = evolution(), box = $('#chEvo');
+    const e = evolution(), box = $('#chEvo'), fold = $('#evoFold');
+    if (fold) fold.onclick = () => { // se recuerda, cifrado con lo demás
+      if (S.data.settings.evoFolded) delete S.data.settings.evoFolded; else S.data.settings.evoFolded = true;
+      render(); scheduleSave(); $('#evoFold').focus({ preventScroll: true });
+    };
     if (!e || !box) return;
     const { r } = evoNow(e), world = r.worldGain !== null;
     const series = [{ key: 'put', cls: 'ln-0', step: true }, ...(world ? [{ key: 'world', cls: 'ln-2' }] : []), { key: 'value', cls: 'ln-1' }];
@@ -1074,7 +1080,6 @@
       <div class="kpi"><div class="lbl">Comisiones e impuestos pagados</div><div class="val">${M(c.fees)}</div>
         <div class="delta muted">histórico total</div></div>
     </div>
-    ${evoCard()}
     ${gainsCard(false, COUNTED)}
     ${propsCard()}
     <div class="grid-2">
@@ -1084,6 +1089,7 @@
         ${weightsHtml(t)}</div>
     </div>
     ${targetsHtml(t)}
+    ${evoCard()}
     <div class="grid-2b">
       <div class="card"><div class="card-head"><h3>Ganancias y pérdidas por año<span class="sub">Resultado computable fiscalmente (FIFO, tras regla de 2 meses)</span></h3></div>
         <div class="chart" id="chYears"></div></div>
