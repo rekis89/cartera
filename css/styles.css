@@ -397,3 +397,13 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .renta tr { break-inside: avoid; }
   .renta th, .renta td { padding: 4px 6px; font-size: 10.5px; }
 }
+
+/* Explicaciones del cálculo fiscal */
+.tax-line .why { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; font-weight: 400; line-height: 1.45; max-width: 60ch; }
+.tax-line > b { white-space: nowrap; }
+.tax-sum { margin: 0 0 8px; font-size: 15px; line-height: 1.5; }
+.tax-boxes { margin: 0 0 6px; }
+.words { margin-top: 14px; }
+.words dl { margin: 10px 0 0; }
+.words dt { font-weight: 600; font-size: 13px; }
+.words dd { margin: 2px 0 10px; color: var(--muted); font-size: 13px; line-height: 1.45; }

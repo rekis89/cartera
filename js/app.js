@@ -1303,6 +1303,44 @@
     </div>`;
   }
 
+  /** Explicación en palabras sencillas de cada línea del cálculo, con las cifras del año. */
+  function taxWords(y, r, sales) {
+    const has = (t) => sales.some((s) => s.assetType === t);
+    const list = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : a[0] || '');
+    const soldG = list([has('Cripto') && 'cripto', sales.some((s) => !['Cripto', 'Fondo', 'ETC', 'ETF'].includes(s.assetType)) && 'acciones', has('ETF') && 'ETF', has('Fondo') && 'fondos'].filter(Boolean));
+    const plus = Math.max(r.gp, r.rcm), minus = Math.max(-r.gp, -r.rcm), cap = 0.25 * Math.max(0, plus);
+    const first = r.brackets[0], pct0 = (v) => (v * 100).toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' %';
+    /** Aclara por qué lo ganado de verdad no coincide con lo que cuenta para Hacienda este año. */
+    const gap = (rows) => {
+      const real = rows.reduce((t, x) => t + x.real, 0), tax = rows.reduce((t, x) => t + x.computable, 0);
+      if (Math.abs(real - tax) < 0.05) return '';
+      return ` En dinero real ${real < 0 ? 'perdiste' : 'ganaste'} ${M(Math.abs(real))}. ${real > tax
+        ? `Los ${M(real - tax)} de diferencia son una pérdida anterior que quedó aplazada por recomprar en menos de dos meses y que cuenta ahora.`
+        : `Los ${M(tax - real)} de diferencia son una pérdida que aún no puedes usar, por recomprar en menos de dos meses: contará cuando vendas lo recomprado.`}`;
+    };
+    const end = r.result > 0.005 ? `te saldrían a pagar ${M(r.result)}` : r.result < -0.005 ? `te devolverían ${M(-r.result)}` : 'no tendrías que pagar nada';
+    let sum;
+    if (!sales.length && !r.divCount) sum = 'Este año no has vendido nada ni has cobrado dividendos: no hay nada que calcular.';
+    else if (r.gp < -0.005 && r.rcm > 0.005) sum = `Has perdido ${M(-r.gp)} en el cajón 1 y has ganado ${M(r.rcm)} en el cajón 2. Las pérdidas de un cajón solo pueden tapar una parte de lo ganado en el otro, así que por estas inversiones ${end}.`;
+    else if (r.rcm < -0.005 && r.gp > 0.005) sum = `Has ganado ${M(r.gp)} en el cajón 1 y has perdido ${M(-r.rcm)} en el cajón 2. Las pérdidas de un cajón solo pueden tapar una parte de lo ganado en el otro, así que por estas inversiones ${end}.`;
+    else if (r.netGains + r.divGross - r.divFees < -0.005) sum = `En conjunto has perdido dinero, así que por estas inversiones ${end}.`;
+    else sum = `En conjunto has ganado dinero, y por estas inversiones ${end}.`;
+    return {
+      sum,
+      groups: { 'Monedas virtuales': 'Lo ganado menos lo perdido al vender cripto.', 'Acciones y ETF': 'Lo ganado menos lo perdido al vender acciones y ETF.', 'Fondos de inversión': 'Lo ganado menos lo perdido al vender fondos. Los traspasos no cuentan.' },
+      gp: soldG ? `<b>Cajón 1.</b> Lo ganado menos lo perdido al vender ${soldG}.${gap(sales.filter((x) => x.assetType !== 'ETC'))}` : '<b>Cajón 1.</b> No has vendido cripto, acciones, ETF ni fondos.',
+      etc: `<b>Cajón 2.</b> Lo ganado menos lo perdido al vender oro u otros ETC. Hacienda los trata como un préstamo, no como una acción.${gap(sales.filter((x) => x.assetType === 'ETC'))}`,
+      div: r.divCount ? '<b>Cajón 2.</b> Lo cobrado en dividendos antes de que te quitaran impuestos, menos los gastos.' : '<b>Cajón 2.</b> No has cobrado dividendos.',
+      comp: `La parte de lo ganado que tapas con tus pérdidas del otro cajón. ${minus > cap + 0.005 ? `Como mucho puede ser el 25 %: aquí, el 25 % de ${M(plus)}.` : 'Aquí caben enteras, porque no pasan del 25 %.'}`,
+      prev: 'Pérdidas que tenías guardadas de otros años y que gastas ahora para pagar menos.',
+      base: r.base > 0.005 ? 'La cantidad sobre la que se calcula el impuesto.' : 'La cantidad sobre la que se calcula el impuesto. Es cero: no hay nada por lo que pagar.',
+      cuota: r.base > 0.005 ? `El impuesto: el ${pct0(r.avgRate)} de ${M(r.base)}. ${first && first[0] !== Infinity ? `Los primeros ${first[0].toLocaleString('es-ES', { useGrouping: 'always' })} € pagan el ${pct0(first[1])} y lo que pase de ahí, algo más.` : ''}` : 'El impuesto. Sin base, no hay impuesto.',
+      ret: `Impuesto que ya te descontaron de los dividendos: se resta para no pagarlo dos veces.${has('ETC') || has('Fondo') ? ' Si también te descontaron algo al vender oro o fondos, aquí no sale: míralo en tus datos fiscales y réstalo.' : ''}`,
+      ddi: 'Impuesto que ya pagaste en otro país por dividendos y que Hacienda te descuenta.',
+      total: `${r.result > 0.005 ? 'Lo que te saldría a pagar' : r.result < -0.005 ? 'Lo que te devolverían' : 'No pagas nada'} por estas inversiones. No es toda tu Renta: falta tu sueldo y lo demás.`,
+    };
+  }
+
   function viewFiscal() {
     const years = Object.keys(S.tax).map(Number).filter((y) => S.tax[y].salesCount || S.tax[y].divCount || y === thisYear()).sort((a, b) => b - a);
     if (!years.length) return emptyState_html('Sin datos fiscales', 'Cuando registres ventas o dividendos verás aquí lo que declarar.');
@@ -1332,7 +1370,8 @@
         ${open ? s.matches.map((m) => `<tr class="sub"><td></td><td colspan="2">↳ Lote comprado el ${fd(m.buyDate)}</td><td class="num">${qf(m.qty)} acc.</td><td class="num">${M(m.cost)}</td><td colspan="4" class="faint">${m.washAdj > 0.005 ? `incluye ${money(m.washAdj)} de pérdida diferida` : ''}</td></tr>`).join('')
           + s.wash.map((w) => `<tr class="sub"><td></td><td colspan="8" class="faint">⚠ ${qf(w.qty)} acciones recompradas el ${fd(w.buyDate)} (±2 meses): ${money(w.amount)} de pérdida se trasladan a ese lote.</td></tr>`).join('') : ''}`;
     }).join('');
-    const pendingTotal = r.pending.reduce((s, p) => s + p.amount, 0);
+    const carry = r.pending, why = taxWords(y, r, sales);
+    const line = (label, value, text, kind, color) => `<div class="tax-line ${kind || ''}"><span>${label}<small class="why">${text || ''}</small></span><b class="${color || ''}">${value}</b></div>`;
     return `
     ${taxToolbar(years, y)}
     <div class="kpis">
@@ -1342,23 +1381,30 @@
       <div class="kpi hero"><div class="lbl">Resultado estimado de la Renta</div><div class="val ${r.result > 0.005 ? '' : 'pos'}">${M(r.result)}</div><div class="delta muted">${r.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
     </div>
     <div class="grid-2b">
-      <div class="card"><div class="card-head"><h3>Cálculo estimado ${y}<span class="sub">Base imponible del ahorro</span></h3></div>
+      <div class="card"><div class="card-head"><h3>Cálculo estimado ${y}<span class="sub">Lo que pagarías por estas inversiones, paso a paso</span></h3></div>
+        <p class="tax-sum">${why.sum}</p>
+        <p class="hint tax-boxes">Hacienda separa lo que ganas en dos cajones: el <b>1</b> es lo que ganas o pierdes al vender cripto, acciones, ETF y fondos; el <b>2</b> son los dividendos y el oro (ETC).</p>
         <div class="tax-lines">
-          ${Object.keys(groups).length > 1 ? Object.entries(groups).map(([k, v]) => `<div class="tax-line small"><span class="muted">↳ ${k}</span><span class="${cls(v)}">${M(v, { signed: 1 })}</span></div>`).join('') : ''}
-          <div class="tax-line"><span>Saldo de ganancias y pérdidas patrimoniales</span><b>${M(r.gp, { signed: 1 })}</b></div>
-          ${sales.some((s) => s.assetType === 'ETC') ? `<div class="tax-line"><span>Ventas de ETC (capital mobiliario)</span><b>${M(r.etc, { signed: 1 })}</b></div>` : ''}
-          <div class="tax-line"><span>Dividendos brutos − gastos</span><b>${M(r.divGross - r.divFees)}</b></div>
-          ${r.compCurrent ? `<div class="tax-line"><span>Compensado entre ganancias y capital mobiliario (máx. 25 %)</span><b>${M(-r.compCurrent)}</b></div>` : ''}
-          ${r.compPrev ? `<div class="tax-line"><span>Pérdidas de años anteriores aplicadas</span><b>${M(-r.compPrev)}</b></div>` : ''}
-          <div class="tax-line"><span>Base del ahorro</span><b>${M(r.base)}</b></div>
-          <div class="tax-line"><span>Cuota íntegra (${(r.avgRate * 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} % medio)</span><b>${M(r.cuota)}</b></div>
-          <div class="tax-line"><span>Retenciones practicadas en España</span><b>${M(-r.whES)}</b></div>
-          <div class="tax-line"><span>Deducción doble imposición internacional</span><b>${M(-r.ddi)}</b></div>
-          <div class="tax-line total"><span>Resultado</span><span class="money">${money(r.result)}</span></div>
+          ${Object.keys(groups).length > 1 ? Object.entries(groups).map(([k, v]) => line(`↳ ${k}`, M(v, { signed: 1 }), why.groups[k], 'small', cls(v))).join('') : ''}
+          ${line('Saldo de ganancias y pérdidas patrimoniales', M(r.gp, { signed: 1 }), why.gp)}
+          ${sales.some((s) => s.assetType === 'ETC') ? line('Ventas de ETC (capital mobiliario)', M(r.etc, { signed: 1 }), why.etc) : ''}
+          ${line('Dividendos brutos − gastos', M(r.divGross - r.divFees), why.div)}
+          ${r.compCurrent ? line('Compensado entre los dos cajones (máx. 25 %)', M(-r.compCurrent), why.comp) : ''}
+          ${r.compPrev ? line('Pérdidas de años anteriores aplicadas', M(-r.compPrev), why.prev) : ''}
+          ${line('Base del ahorro', M(r.base), why.base)}
+          ${line('Cuota íntegra', M(r.cuota), why.cuota)}
+          ${line('Retenciones practicadas en España', M(-r.whES), why.ret)}
+          ${line('Deducción por doble imposición internacional', M(-r.ddi), why.ddi)}
+          ${line('Resultado', M(r.result), why.total, 'total')}
         </div>
-        ${r.newCarry ? `<div class="alert warn" style="margin-top:12px"><span class="ico">!</span><div>Este año queda un saldo negativo de ${M(r.newCarry)} que podrás compensar hasta ${y + 4}.</div></div>` : ''}
-        ${pendingTotal > 0.005 ? `<div class="alert info" style="margin-top:8px"><span class="ico">i</span><div>Pérdidas pendientes para años siguientes: ${r.pending.map((p) => `${M(p.amount)} de ${p.year} (hasta ${p.expires})`).join(', ')}.</div></div>` : ''}
+        ${carry.map((p) => `<div class="alert info" style="margin-top:12px"><span class="ico">i</span><div>Te quedan <b>${M(p.amount)}</b> de pérdidas de ${p.year} sin usar. Son como un vale hasta ${p.expires}: lo que ganes ${p.kind === 'R' ? 'con dividendos u oro' : 'vendiendo cripto, acciones, ETF o fondos'} no paga impuestos hasta que lo gastes.</div></div>`).join('')}
         ${r.expired.length ? `<div class="alert warn" style="margin-top:8px"><span class="ico">!</span><div>Han caducado pérdidas de ${r.expired.map((e) => e.year).join(', ')} sin compensar.</div></div>` : ''}
+        <details class="words"><summary>¿Qué significan las otras palabras?</summary><dl>
+          <dt>Transmisión y adquisición</dt><dd>Lo que cobraste al vender (menos la comisión) y lo que te costó comprar (más la comisión).</dd>
+          <dt>Computable</dt><dd>Lo que cuenta para Hacienda este año.</dd>
+          <dt>Pérdida diferida</dt><dd>Si vendes acciones, ETF u oro con pérdidas y compras lo mismo en los dos meses de antes o de después, no puedes usar esa pérdida todavía. No se pierde: la usas cuando vendas lo que recompraste.</dd>
+          <dt>FIFO</dt><dd>Hacienda considera que siempre vendes primero lo que compraste primero.</dd>
+          <dt>ETC</dt><dd>Producto de bolsa que sigue el precio del oro u otra materia prima. No es una acción ni un ETF.</dd></dl></details>
         <p class="disclaimer">Tramos ${y}: ${br}.<br>Estimación orientativa de la parte del ahorro (no incluye intereses de cuentas ni otros rendimientos). Los ETC (oro, materias primas) se tratan como rendimiento del capital mobiliario, según la consulta V0267-25 de Tributos. En «Informe para la Renta» tienes cada importe con su casilla. La regla de los dos meses solo se aplica a valores cotizados (no a cripto ni a fondos). Contrasta siempre con los datos fiscales de tu bróker.</p>
       </div>
       <div class="card"><div class="card-head"><h3>Dividendos ${y}</h3></div>
