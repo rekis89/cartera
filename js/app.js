@@ -773,14 +773,32 @@
     }
     return g;
   }
-  const gainYears = () => [...new Set([...S.result.sales, ...S.result.dividends].map((x) => x.year))].sort((a, b) => b - a);
+  /** Años con ventas o dividendos, y siempre el actual (aunque aún no haya nada en él). */
+  const gainYears = () => {
+    const done = [...S.result.sales, ...S.result.dividends].map((x) => x.year);
+    return done.length ? [...new Set([thisYear(), ...done])].sort((a, b) => b - a) : [];
+  };
+  /** Año elegido ('' = todos). Es el mismo en todas las tarjetas; al abrir la app, el actual. */
+  function gainYear(years) {
+    if (S.ui.gainYear === null || (S.ui.gainYear && !years.includes(+S.ui.gainYear))) S.ui.gainYear = String(thisYear());
+    return S.ui.gainYear;
+  }
+  /** Tarjeta de arriba en Posiciones: lo ganado en el año elegido, con todos los años debajo. */
+  function gainsKpi(all) {
+    const years = gainYears();
+    if (!years.length) return `<div class="kpi"><div class="lbl">Ganado en total</div><div class="val">${M(0)}</div><div class="delta muted">sin ventas ni dividendos</div></div>`;
+    const y = gainYear(years), total = y ? gains(y).total : all.total;
+    return `<div class="kpi"><div class="lbl won-head"><span>${total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en el año' : 'en total'}</span>
+        <select id="gainKpiYear" aria-label="Año de lo ganado">${years.map((k) => `<option value="${k}" ${String(k) === y ? 'selected' : ''}>${k}</option>`).join('')}<option value="" ${y ? '' : 'selected'}>Todos</option></select></div>
+      <div class="val ${cls(total)}">${M(total, { signed: 1 })}</div>
+      <div class="delta muted">ventas y dividendos${y ? `<br>Todos los años: ${M(all.total, { signed: 1 })}` : ''}</div></div>`;
+  }
 
   /** Tarjeta con el filtro de año. `detail`: añade la tabla por activo. */
   function gainsCard(detail, broker) {
     const years = gainYears();
     if (!years.length) return '';
-    if (S.ui.gainYear === null || (S.ui.gainYear && !years.includes(+S.ui.gainYear))) S.ui.gainYear = String(years[0]);
-    const y = S.ui.gainYear, g = gains(y, broker);
+    const y = gainYear(years), g = gains(y, broker);
     const list = [...g.assets.values()].sort((a, b) => b.total - a.total);
     const cols = y ? [] : years.slice().reverse();
     const sum = (k) => list.reduce((t, r) => t + (r.years[k] || 0), 0);
@@ -953,7 +971,7 @@
     <div class="kpis">
       <div class="kpi hero"><div class="lbl">Valor de mercado</div><div class="val">${M(t.value)}</div><div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)}</div></div>
       <div class="kpi"><div class="lbl">Coste FIFO</div><div class="val">${M(t.cost)}</div><div class="delta muted">${t.open.length} posiciones</div></div>
-      <div class="kpi"><div class="lbl">Ganado en total</div><div class="val ${cls(all.total)}">${M(all.total, { signed: 1 })}</div><div class="delta muted">ventas y dividendos</div></div>
+      ${gainsKpi(all)}
     </div>
     <div class="card">
       <div class="toolbar">
@@ -970,6 +988,8 @@
   }
   afterRender.posiciones = () => {
     bindGains();
+    const ky = $('#gainKpiYear');
+    if (ky) ky.addEventListener('change', () => { S.ui.gainYear = ky.value; render(); const again = $('#gainKpiYear'); if (again) again.focus(); });
     const sc = $('#showClosed');
     if (sc) sc.addEventListener('change', () => { S.ui.showClosed = sc.checked; render(); });
     $$('#brokerSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.broker = b.dataset.b; render(); }));
