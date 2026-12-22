@@ -811,16 +811,18 @@
   /** Ventas cerradas y dividendos cobrados de un año ('' = todos), con el total y el detalle por activo. */
   function gains(year, broker) {
     const ok = (x) => (!year || x.year === +year) && (!broker || assetBroker(x.assetId) === broker);
-    const g = { total: 0, won: 0, lost: 0, div: 0, tax: 0, cost: 0, sold: 0, sales: 0, wins: 0, assets: new Map() };
+    const g = { total: 0, won: 0, lost: 0, div: 0, tax: 0, cost: 0, sold: 0, sales: 0, wins: 0, wonCost: 0, lostCost: 0, assets: new Map() };
     const row = (x) => {
-      if (!g.assets.has(x.assetId)) g.assets.set(x.assetId, { id: x.assetId, total: 0, div: 0, cost: 0, sold: 0, sales: 0, years: {} });
+      if (!g.assets.has(x.assetId)) g.assets.set(x.assetId, { id: x.assetId, total: 0, div: 0, cost: 0, sold: 0, sales: 0, years: {}, sold1: {} });
       return g.assets.get(x.assetId);
     };
     for (const s of S.result.sales.filter(ok)) {
       const r = row(s), cost = s.proceeds - s.real;
       g.sales++; r.sales++; g.cost += cost; r.cost += cost; g.sold += s.proceeds; r.sold += s.proceeds;
       g.total += s.real; r.total += s.real; r.years[s.year] = (r.years[s.year] || 0) + s.real; g.tax += s.computable;
-      if (s.real > 0) { g.won += s.real; g.wins++; } else g.lost += s.real;
+      const yr = r.sold1[s.year] || (r.sold1[s.year] = { real: 0, cost: 0 }); // solo ventas, para el porcentaje
+      yr.real += s.real; yr.cost += cost;
+      if (s.real > 0) { g.won += s.real; g.wonCost += cost; g.wins++; } else { g.lost += s.real; g.lostCost += cost; }
     }
     for (const d of S.result.dividends.filter(ok)) {
       const r = row(d);
@@ -828,6 +830,8 @@
     }
     return g;
   }
+  /** Porcentaje ganado o perdido sobre lo que costó, para poner junto al importe. Vacío si no hay coste. */
+  const rate = (gain, cost, tag) => (cost > 0.005 ? `<${tag || 'div'} class="small rate ${cls(gain)}" title="Sobre lo que costó">${pct(gain / cost)}</${tag || 'div'}>` : '');
   /** Años con ventas o dividendos, y siempre el actual (aunque aún no haya nada en él). */
   const gainYears = () => {
     const done = [...S.result.sales, ...S.result.dividends, ...S.result.props].map((x) => x.year);
@@ -842,11 +846,11 @@
   function gainsKpi(all) {
     const years = gainYears();
     if (!years.length) return `<div class="kpi"><div class="lbl">Ganado en total</div><div class="val">${M(0)}</div><div class="delta muted">sin ventas ni dividendos</div></div>`;
-    const y = gainYear(years), total = y ? gains(y).total : all.total;
+    const y = gainYear(years), g = y ? gains(y) : all, total = g.total;
     return `<div class="kpi"><div class="lbl won-head"><span>${total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en el año' : 'en total'}</span>
         <select id="gainKpiYear" aria-label="Año de lo ganado">${years.map((k) => `<option value="${k}" ${String(k) === y ? 'selected' : ''}>${k}</option>`).join('')}<option value="" ${y ? '' : 'selected'}>Todos</option></select></div>
       <div class="val ${cls(total)}">${M(total, { signed: 1 })}</div>
-      <div class="delta muted">ventas y dividendos${y ? `<br>Todos los años: ${M(all.total, { signed: 1 })}` : ''}</div></div>`;
+      <div class="delta muted">${rate(g.total - g.div, g.cost)}ventas y dividendos${y ? `<br>Todos los años: ${M(all.total, { signed: 1 })} ${rate(all.total - all.div, all.cost, 'span')}` : ''}</div></div>`;
   }
 
   /** Tarjeta con el filtro de año. `detail`: añade la tabla por activo. */
@@ -857,27 +861,28 @@
     const list = [...g.assets.values()].sort((a, b) => b.total - a.total);
     const cols = y ? [] : years.slice().reverse();
     const sum = (k) => list.reduce((t, r) => t + (r.years[k] || 0), 0);
-    const gain = (v, tag) => `<${tag || 'td'} class="num ${cls(v)}">${M(v, { signed: 1 })}</${tag || 'td'}>`;
+    const gain = (v, tag, sold) => `<${tag || 'td'} class="num ${cls(v)}">${M(v, { signed: 1 })}${sold ? rate(sold.real, sold.cost) : ''}</${tag || 'td'}>`;
+    const soldIn = (k) => list.reduce((t, r) => { const s = r.sold1[k]; return s ? { real: t.real + s.real, cost: t.cost + s.cost } : t; }, { real: 0, cost: 0 });
+    const soldAll = (r) => ({ real: r.total - r.div, cost: r.cost });
     const name = (r) => { const a = assetById(r.id) || { ticker: '?' }; return `<td><div class="tk">${badge(a)}<div class="tk-name">${esc(a.ticker)}</div></div></td>`; };
     const table = !detail || !list.length ? '' : `<div class="table-wrap"><table class="gains-table">
       <thead><tr><th>Activo</th>${y ? `<th class="num">Ventas</th><th class="num">Costó</th><th class="num">Cobrado</th>${g.div ? '<th class="num">Dividendos</th>' : ''}<th class="num">Ganado</th><th class="num" title="Ganado con las ventas sobre lo que costó, sin dividendos">%</th>` : cols.map((c) => `<th class="num">${c}</th>`).join('') + '<th class="num">Total</th>'}</tr></thead>
       <tbody>${list.map((r) => `<tr class="click" data-asset="${r.id}">${name(r)}${y
         ? `<td class="num">${r.sales}</td><td class="num">${M(r.cost)}</td><td class="num">${M(r.sold)}</td>${g.div ? `<td class="num">${r.div ? M(r.div) : '—'}</td>` : ''}${gain(r.total)}<td class="num ${cls(r.total - r.div)}">${pct(r.cost ? (r.total - r.div) / r.cost : null)}</td>`
-        : cols.map((c) => (r.years[c] === undefined ? '<td class="num faint">—</td>' : gain(r.years[c]))).join('') + gain(r.total)}</tr>`).join('')}</tbody>
+        : cols.map((c) => (r.years[c] === undefined ? '<td class="num faint">—</td>' : gain(r.years[c], 'td', r.sold1[c]))).join('') + gain(r.total, 'td', soldAll(r))}</tr>`).join('')}</tbody>
       <tfoot><tr><th>Total</th>${y
         ? `<th class="num">${g.sales}</th><th class="num">${M(g.cost)}</th><th class="num">${M(g.sold)}</th>${g.div ? `<th class="num">${M(g.div)}</th>` : ''}${gain(g.total, 'th')}<th class="num ${cls(g.total - g.div)}">${pct(g.cost ? (g.total - g.div) / g.cost : null)}</th>`
-        : cols.map((c) => gain(sum(c), 'th')).join('') + gain(g.total, 'th')}</tr></tfoot></table></div>`;
+        : cols.map((c) => gain(sum(c), 'th', soldIn(c))).join('') + gain(g.total, 'th', soldAll(g))}</tr></tfoot></table></div>`;
     const real = g.total - g.div;
     return `<div class="card gains">
       <div class="card-head"><h3>${g.total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}${broker ? ' · ' + esc(broker) : ''}<span class="sub">Ventas ya hechas y dividendos, con las comisiones descontadas. Lo que aún tienes no cuenta aquí.</span></h3>
         <div class="seg" id="gainYears" role="group" aria-label="Año">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Todo'}</button>`).join('')}</div></div>
       <div class="gains-row">
-        <div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>
+        <div><div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>${g.cost ? `<div class="gains-rate"><b class="${cls(real)}">${pct(real / g.cost)}</b> <span class="muted small">sobre lo que costó${g.div ? ', sin dividendos' : ''}</span></div>` : ''}</div>
         <dl class="gains-parts">
-          <div><dt>Ventas con ganancia</dt><dd class="pos">${M(g.won, { signed: 1 })} <span class="faint small">${g.wins} de ${g.sales}</span></dd></div>
-          <div><dt>Ventas con pérdida</dt><dd class="${cls(g.lost)}">${M(g.lost, { signed: 1 })} <span class="faint small">${g.sales - g.wins} de ${g.sales}</span></dd></div>
+          <div><dt>Ventas con ganancia</dt><dd class="pos">${M(g.won, { signed: 1 })} ${rate(g.won, g.wonCost, 'span')} <span class="faint small">${g.wins} de ${g.sales}</span></dd></div>
+          <div><dt>Ventas con pérdida</dt><dd class="${cls(g.lost)}">${M(g.lost, { signed: 1 })} ${rate(g.lost, g.lostCost, 'span')} <span class="faint small">${g.sales - g.wins} de ${g.sales}</span></dd></div>
           ${g.div ? `<div><dt>Dividendos netos</dt><dd>${M(g.div, { signed: 1 })}</dd></div>` : ''}
-          ${g.cost ? `<div><dt>Sobre lo que costó</dt><dd class="${cls(real)}">${pct(real / g.cost)}</dd></div>` : ''}
         </dl></div>
       ${Math.abs(g.tax - real) > 0.005 ? `<p class="hint">Para Hacienda, las ventas ${y ? 'de ' + y + ' ' : ''}cuentan ${M(g.tax, { signed: 1 })}: la regla de los dos meses cambia de fecha parte de las pérdidas. Lo tienes en <a href="#fiscal">Fiscalidad</a>.</p>` : ''}
       ${table}
@@ -961,10 +966,10 @@
     bindGains();
     if (!S.data.ops.length) return;
     Charts.area($('#chInvested'), S.result.invested, { label: 'Capital invertido' });
-    const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r }));
+    const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r, cost: S.result.sales.reduce((t, s) => t + (s.year === r.year ? s.cost : 0), 0) }));
     Charts.bars($('#chYears'), years, {
       empty: 'Aún no has cerrado ninguna venta',
-      tip: (d) => `<b>${d.label}</b><br>Ganancias ${money(d.r.gains)}<br>Pérdidas ${money(d.r.losses)}<br><b>Neto ${signed(d.value)}</b>`,
+      tip: (d) => `<b>${d.label}</b><br>Ganancias ${money(d.r.gains)}<br>Pérdidas ${money(d.r.losses)}<br><b>Neto ${signed(d.value)}${d.cost > 0.005 ? ` (${pct(d.value / d.cost)})` : ''}</b>`,
       onClick: (d) => { S.ui.taxYear = +d.label; S.ui.taxDoc = false; location.hash = '#fiscal'; },
     });
   };
@@ -1017,7 +1022,7 @@
     if (S.ui.broker && !brokers.includes(S.ui.broker)) S.ui.broker = '';
     if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker);
     list.sort((a, b) => (b.open - a.open) || (a.open ? 0 : rank(a) - rank(b)) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
-    const total = t.value || 1, anyDiv = list.some((p) => p.divNet), all = gains(''), byAsset = (id) => { const r = all.assets.get(id); return r ? r.total - r.div : 0; };
+    const total = t.value || 1, anyDiv = list.some((p) => p.divNet), all = gains(''), byAsset = (id) => { const r = all.assets.get(id); return r ? r.total - r.div : 0; }, soldCost = (id) => { const r = all.assets.get(id); return r ? r.cost : 0; };
     const rows = list.map((p) => {
       const a = p.asset;
       const w = p.open ? ((p.value ?? p.cost) / total) : 0;
@@ -1031,7 +1036,7 @@
         <td class="num">${p.open ? (p.value !== null ? M(p.value) : '<span class="faint">—</span>') : '—'}</td>
         <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : ''}</td>
-        <td class="num hide-m ${cls(byAsset(a.id))}">${byAsset(a.id) ? M(byAsset(a.id), { signed: 1 }) : '—'}</td>
+        <td class="num hide-m ${cls(byAsset(a.id))}">${byAsset(a.id) ? M(byAsset(a.id), { signed: 1 }) + rate(byAsset(a.id), soldCost(a.id)) : '—'}</td>
         ${anyDiv ? `<td class="num hide-m">${p.divNet ? M(p.divNet) : '—'}</td>` : ''}
       </tr>`;
     }).join('');
@@ -1041,7 +1046,7 @@
         <th></th><th></th><th class="num">${M(sum.cost)}</th><th></th><th></th><th class="num">${M(sum.value)}</th>
         <th class="num ${cls(sum.unreal)}">${M(sum.unreal, { signed: 1 })}<div class="small">${pct(sum.unrealPct)}</div></th>
         <th class="num hide-m">${(sum.value / total * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %</th>
-        <th class="num hide-m ${cls(won)}">${won ? M(won, { signed: 1 }) : '—'}</th>
+        <th class="num hide-m ${cls(won)}">${won ? M(won, { signed: 1 }) + rate(won, list.reduce((s, p) => s + soldCost(p.assetId), 0)) : '—'}</th>
         ${anyDiv ? `<th class="num hide-m">${M(list.reduce((s, p) => s + (p.divNet || 0), 0))}</th>` : ''}</tr></tfoot>`;
     return `
     <div class="kpis">
@@ -1098,8 +1103,9 @@
       const list = sales.filter((s) => !year || s.year === year);
       const real = list.reduce((t, s) => t + s.real, 0), tax = list.reduce((t, s) => t + s.computable, 0);
       const main = year ? tax : real, same = Math.abs(real - tax) < 0.005;
+      const cost = list.reduce((t, s) => t + (year ? s.cost : s.proceeds - s.real), 0);
       const note = same ? '' : year ? `para Hacienda · en dinero real ${M(real, { signed: 1 })}` : `en dinero real · para Hacienda, de momento, ${M(tax, { signed: 1 })}`;
-      return `<div class="val ${cls(main)}">${M(main, { signed: 1 })}</div><div class="delta muted">${sales.length ? `${list.length} ${list.length === 1 ? 'venta' : 'ventas'}` : 'sin ventas'}${note ? `<br>${note}` : ''}</div>`;
+      return `<div class="val ${cls(main)}">${M(main, { signed: 1 })}</div><div class="delta muted">${rate(main, cost, 'b')} ${sales.length ? `${list.length} ${list.length === 1 ? 'venta' : 'ventas'}` : 'sin ventas'}${note ? `<br>${note}` : ''}</div>`;
     };
     const dlg = modal(`
       <header class="modal-head"><div class="tk grow">${badge(a)}<div><h2>${esc(a.ticker)} <span class="muted" style="font-weight:400">· ${esc(a.name || '')}</span></h2>
@@ -1108,7 +1114,7 @@
       <div class="kpis" style="margin:0">
         <div class="kpi"><div class="lbl">Cantidad</div><div class="val">${qf(p ? p.qty : 0)}</div></div>
         <div class="kpi"><div class="lbl">Coste medio FIFO</div><div class="val">${M(p ? p.avgCost : 0)}</div></div>
-        <div class="kpi"><div class="lbl">Latente</div><div class="val ${cls(p && p.unrealized)}">${p && p.unrealized !== null ? M(p.unrealized, { signed: 1 }) : '—'}</div></div>
+        <div class="kpi"><div class="lbl">Latente</div><div class="val ${cls(p && p.unrealized)}">${p && p.unrealized !== null ? M(p.unrealized, { signed: 1 }) : '—'}</div>${p && p.unrealized !== null && p.cost ? `<div class="delta">${rate(p.unrealized, p.cost, 'b')}</div>` : ''}</div>
         <div class="kpi"><div class="lbl won-head"><span>Realizado</span>${soldYears.length ? `<select id="wonYear" aria-label="Año de lo realizado"><option value="">Total</option>${soldYears.map((y) => `<option>${y}</option>`).join('')}</select>` : ''}</div><div id="wonBox">${wonHtml(0)}</div></div>
       </div>
       ${zero ? `<div class="preview"><div class="tax-line"><span>Precio de venta para ganar 0 €</span><b>${zero.text}</b></div>
@@ -1128,7 +1134,7 @@
         ${lots.map((l) => `<tr><td>${fd(l.date)}${l.via ? ' <span class="pill transfer" title="Llegó por traspaso: conserva la fecha y el coste originales">traspaso</span>' : ''}</td><td class="num">${qf(l.qty)}</td><td class="num">${M(l.unit)}</td><td class="num">${M(l.cost)}</td><td class="num">${l.washAdj > 0.005 ? M(l.washAdj) : '—'}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Sin acciones en cartera.</p>'}</div>
       ${sales.length ? `<div><h3 style="margin:6px 0 8px;font-size:14px">Ventas</h3><div class="table-wrap"><table><thead><tr><th>Fecha</th><th class="num">Acciones</th><th class="num">Transmisión</th><th class="num">Adquisición</th><th class="num">Computable</th></tr></thead><tbody>
-        ${sales.map((s) => `<tr data-sold="${s.year}"><td>${fd(s.date)}</td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num ${cls(s.computable)}">${M(s.computable, { signed: 1 })}${s.deferred > 0.005 ? ' <span class="pill warn" title="Pérdida diferida por la regla de los dos meses">2M</span>' : ''}</td></tr>`).join('')}
+        ${sales.map((s) => `<tr data-sold="${s.year}"><td>${fd(s.date)}</td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num ${cls(s.computable)}">${M(s.computable, { signed: 1 })}${s.deferred > 0.005 ? ' <span class="pill warn" title="Pérdida diferida por la regla de los dos meses">2M</span>' : ''}${rate(s.computable, s.cost)}</td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
       ${divs.length ? `<p class="muted small">Dividendos cobrados: ${divs.length} · bruto ${M(divs.reduce((s, d) => s + d.gross, 0))} · neto ${M(divs.reduce((s, d) => s + d.net, 0))}</p>` : ''}
       <div><h3 style="margin:6px 0 8px;font-size:14px">Operaciones</h3>${opsTable(ops, false)}</div>
@@ -1154,7 +1160,7 @@
         const eur = FIFO.toEur(o.qty * o.price, o.fx);
         amount = o.type === 'buy' ? M(-(eur + (o.fee || 0) + (o.tax || 0))) : M(eur - (o.fee || 0) - (o.tax || 0));
         const s = saleMap.get(o.id);
-        if (s) result = `<span class="${cls(s.computable)}">${M(s.computable, { signed: 1 })}</span>${s.deferred > 0.005 ? ' <span class="pill warn" title="Pérdida diferida por la regla de los dos meses">2M</span>' : ''}`;
+        if (s) result = `<span class="${cls(s.computable)}">${M(s.computable, { signed: 1 })}</span>${s.deferred > 0.005 ? ' <span class="pill warn" title="Pérdida diferida por la regla de los dos meses">2M</span>' : ''}${rate(s.computable, s.cost)}`;
       } else if (o.type === 'dividend') {
         const d = divMap.get(o.id);
         detail = `Bruto ${cur(o.amount, a.currency)}`;
@@ -1617,7 +1623,7 @@
       return `<tr class="click" data-expand="${s.opId}">
           <td>${fd(s.date)}</td><td><b>${esc(s.ticker)}</b> ${s.assetType === 'Cripto' || s.assetType === 'Fondo' ? `<span class="pill">${esc(s.assetType)}</span>` : ''} <span class="faint small hide-m">${esc(s.isin)}</span></td>
           <td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td>
-          <td class="num ${cls(s.gain)}">${M(s.gain, { signed: 1 })}</td>
+          <td class="num ${cls(s.gain)}">${M(s.gain, { signed: 1 })}${rate(s.gain, s.cost)}</td>
           <td class="num">${s.deferred > 0.005 ? `<span class="pill warn">${M(s.deferred)}</span>` : '—'}</td>
           <td class="num ${cls(s.computable)}"><b>${M(s.computable, { signed: 1 })}</b></td>
           <td class="num faint">${open ? '▾' : '▸'}</td></tr>
@@ -1725,6 +1731,7 @@
         <div class="meta"><span class="muted">Precio</span><span class="price-cell"><b>${price ? cur(price, a.currency) : '—'}</b>${priceNote(a)}</span></div>
         ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="${dist > 0 ? 'neg' : 'pos'} small">(${pct(dist)})</span></span></div>` : ''}
         ${p && p.open ? `<div class="meta"><span class="muted">Posición</span><span>${qf(p.qty)} acc. · ${M(p.value ?? p.cost)}</span></div>` : ''}
+        ${p && p.open && p.unrealized !== null ? `<div class="meta"><span class="muted">Latente</span><span class="${cls(p.unrealized)}">${M(p.unrealized, { signed: 1 })} ${rate(p.unrealized, p.cost, 'span')}</span></div>` : ''}
         ${a.notes ? `<div class="notes">${esc(a.notes)}</div>` : ''}
       </div>`;
     };
@@ -1734,7 +1741,7 @@
       const t = totals(l.map((a) => pos.get(a.id)).filter(Boolean)), n = t.open.length;
       return `<details class="broker-group" data-group="${esc(b)}" ${S.ui.folded.has(b) ? '' : 'open'}>
         <summary><span class="bg-name">${esc(b || 'Sin bróker')}</span><span class="faint small">${l.length} ${l.length === 1 ? 'activo' : 'activos'}${n ? ` · ${n} en cartera` : ''}</span><span class="grow"></span>
-          ${n ? `<span class="bg-sum"><b>${M(t.value)}</b> <span class="small ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })}</span></span>` : ''}</summary>
+          ${n ? `<span class="bg-sum"><b>${M(t.value)}</b> <span class="small ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })}${t.unrealPct === null ? '' : ' · ' + pct(t.unrealPct)}</span></span>` : ''}</summary>
         ${!b ? '<p class="hint">Abre cada uno y pulsa «Editar activo» para decir de qué bróker es.</p>' : ''}
         ${l.length ? `<div class="asset-grid">${l.map(card).join('')}</div>` : `<div class="row gap" style="flex-wrap:wrap"><span class="muted">Aún no hay activos en este bróker.</span><button class="btn ghost sm" data-new-in="${esc(b)}">Añadir activo</button></div>`}
       </details>`;
@@ -2161,7 +2168,7 @@
           const after = FIFO.taxReport(res, { untilYear: y })[y];
           html += `<div class="tax-line"><span>Valor de transmisión (− gastos)</span><b>${money(s.proceeds)}</b></div>
             <div class="tax-line"><span>Valor de adquisición FIFO</span><b>${money(s.cost)}</b></div>
-            <div class="tax-line"><span>Resultado</span><b class="${cls(s.gain)}">${signed(s.gain)}</b></div>
+            <div class="tax-line"><span>Resultado</span><b class="${cls(s.gain)}">${signed(s.gain)}${s.cost > 0.005 ? ' · ' + pct(s.gain / s.cost) : ''}</b></div>
             ${s.deferred > 0.005 ? `<div class="tax-line"><span>Pérdida diferida (regla 2 meses)</span><b>${money(s.deferred)}</b></div>` : ''}
             <div class="tax-line"><span>Efecto estimado en tu cuota ${y}</span><b>${signed(after.cuota - before.cuota)}</b></div>
             <div class="small faint" style="margin-top:6px">Sale de: ${s.matches.map((m) => `${qf(m.qty)} uds. compradas el ${fd(m.buyDate)}`).join(' · ')}</div>

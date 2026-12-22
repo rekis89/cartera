@@ -442,3 +442,8 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .broker-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .bg-name { font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
 .bg-sum { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Porcentaje junto a un importe ganado o perdido */
+.rate { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.delta .rate { font-size: inherit; }
+.gains-rate { margin-top: 2px; font-size: 16px; font-variant-numeric: tabular-nums; }
