@@ -9,6 +9,8 @@ on:
     - cron: "50 4 * * *" # verano, 6:50
     - cron: "50 16 * * *" # verano, 18:50
   workflow_dispatch:
+  repository_dispatch: # botón «Actualizar precios» de la app
+    types: [precios]
   push:
     branches: [main]
     paths: ["precios/**", ".github/workflows/precios.yml"]
@@ -27,7 +29,7 @@ jobs:
           CRON: ${{ github.event.schedule }}
         run: |
           case "$(TZ=Europe/Madrid date +%z) $CRON" in
-            *" ") toca=si ;; # lanzada a mano o al cambiar la lista
+            *" ") toca=si ;; # desde la app, a mano o al cambiar la lista
             "+0100 50 5 "*|"+0100 50 17 "*|"+0200 50 4 "*|"+0200 50 16 "*) toca=si ;;
             *) toca=no ;;
           esac

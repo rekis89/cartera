@@ -132,6 +132,12 @@
       if (!r.ok) throw await GitHub.fail(r);
       return (await r.json()).content.sha;
     },
+    /** Pide al repositorio que ejecute una de sus tareas (basta el permiso «Contents» de la llave). */
+    async dispatch(cfg, type) {
+      const r = await fetch(`${this.base}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/dispatches`,
+        { method: 'POST', headers: { ...this.headers(cfg), 'Content-Type': 'application/json' }, body: JSON.stringify({ event_type: type }) });
+      if (!r.ok) throw await GitHub.fail(r);
+    },
     async fail(r) { const e = new Error(await GitHub.err(r)); e.status = r.status; return e; },
     async err(r) {
       let m = `GitHub respondió ${r.status}`;

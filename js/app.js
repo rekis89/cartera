@@ -135,15 +135,17 @@
   /** Precio vigente: el más reciente entre el escrito a mano y el automático de Yahoo Finance. */
   function priceOf(a) {
     const q = a.yahoo && S.quotes && S.quotes.precios[a.yahoo];
-    if (q && q.p > 0 && q.m === a.currency && (!a.price || !a.priceDate || q.f > a.priceDate)) return { price: q.p, date: q.f, auto: true };
+    if (q && q.p > 0 && q.m === a.currency && (!a.price || !a.priceDate || q.f > a.priceDate)) return { price: q.p, date: q.f, at: q.t, auto: true };
     return { price: a.price, date: a.price ? a.priceDate : null, auto: false };
   }
-  /** «auto · 21/12» bajo el precio; en naranja si tiene más de una semana. */
+  const hhmm = (d) => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  /** «auto · 21/12» bajo el precio (la hora, si es de hoy); en naranja si tiene más de una semana. */
   function priceNote(a) {
     const p = priceOf(a);
     if (!p.price || !p.date) return '';
     const old = Date.now() - Date.parse(p.date) > 8 * 864e5;
-    return `<span class="price-note ${old ? 'old' : ''}" title="${p.auto ? 'Precio de Yahoo Finance' : 'Precio escrito a mano o importado'} del ${fd(p.date)}">${p.auto ? 'auto' : 'manual'} · ${fd(p.date).slice(0, old ? 10 : 5)}</span>`;
+    const at = p.at ? new Date(p.at * 1000) : null, isToday = at && at.toDateString() === new Date().toDateString();
+    return `<span class="price-note ${old ? 'old' : ''}" title="${p.auto ? 'Precio de Yahoo Finance' : 'Precio escrito a mano o importado'} del ${fd(p.date)}${at ? ' a las ' + hhmm(at) : ''}">${p.auto ? 'auto' : 'manual'} · ${isToday ? hhmm(at) : fd(p.date).slice(0, old ? 10 : 5)}</span>`;
   }
 
   function recompute() {
@@ -333,11 +335,7 @@
     try { [quotes, codes] = await Promise.all([Vault.GitHub.get(quotesCfg()), Vault.GitHub.get(codesCfg())]); }
     catch (e) { return; } // sin conexión: siguen los últimos precios conocidos, con su fecha
     if (S.session !== session) return;
-    const before = JSON.stringify(S.quotes);
-    if (quotes && quotes.vault && quotes.vault.precios) {
-      S.quotes = quotes.vault;
-      session.encrypt(S.quotes).then((v) => { if (S.session === session) Vault.Store.saveQuotes(v); });
-    }
+    const changed = takeQuotes(quotes);
     let adopted = 0;
     if (fresh && !S.syncing) {
       const map = (codes && codes.vault) || {};
@@ -345,8 +343,72 @@
       S.codes = { sha: codes ? codes.sha : undefined, map };
     }
     if (adopted) return commit();
-    if (JSON.stringify(S.quotes) !== before) { recompute(); if (!typing()) render(); }
+    if (changed) { recompute(); if (!typing()) render(); }
     scheduleCodes();
+  }
+  /** Se queda con los precios recibidos (y los guarda cifrados). Devuelve si han cambiado. */
+  function takeQuotes(got) {
+    if (!got || !got.vault || !got.vault.precios) return false;
+    if (S.quotes && S.quotes.generado > got.vault.generado) return false; // respuesta atrasada
+    const before = JSON.stringify(S.quotes), session = S.session;
+    S.quotes = got.vault;
+    session.encrypt(S.quotes).then((v) => { if (S.session === session) Vault.Store.saveQuotes(v); });
+    pricesTitle();
+    return JSON.stringify(S.quotes) !== before;
+  }
+
+  /* Botón «Actualizar precios»: lanza la tarea del repositorio privado y espera a que deje los precios nuevos. */
+  const PRICES_EVERY = 3000, PRICES_MAX = 180000;
+  let pricesFor = null; // sesión que está esperando precios
+  function pricesTitle() {
+    const b = $('#pricesBtn'), busy = !!pricesFor && pricesFor === S.session;
+    const at = S.quotes && S.quotes.generado ? new Date(S.quotes.generado) : null;
+    b.classList.toggle('busy', busy); b.setAttribute('aria-busy', busy);
+    b.title = busy ? 'Consultando Yahoo Finance…'
+      : 'Actualizar precios ahora' + (at ? ` · última consulta: ${at.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })} ${hhmm(at)}` : '');
+    b.setAttribute('aria-label', b.title);
+  }
+  async function refreshPrices() {
+    if (S.demo) return toast('En la demo los precios son de ejemplo.');
+    if (!S.session || pricesFor === S.session) return;
+    if (!ghReady()) return toast('Para traer precios, conecta antes la cartera online en Ajustes.', true);
+    if (!Object.keys(yahooCodes()).length) return toast('Ningún activo tiene código de Yahoo. Añádelo en Activos.', true);
+    const session = S.session;
+    pricesFor = session; pricesTitle();
+    toast('Consultando Yahoo Finance. Suele tardar menos de un minuto.');
+    try {
+      const prev = await Vault.GitHub.get(quotesCfg());
+      if (S.session !== session) return;
+      const last = (prev && prev.vault.generado) || '';
+      await Vault.GitHub.dispatch(ghCfg(), 'precios');
+      const end = Date.now() + PRICES_MAX;
+      while (Date.now() < end) {
+        await new Promise((r) => setTimeout(r, PRICES_EVERY));
+        if (S.session !== session) return;
+        let got = null;
+        try { got = await Vault.GitHub.get(quotesCfg()); }
+        catch (e) { if (!(e instanceof TypeError) && !(e.status >= 500)) throw e; } // corte momentáneo: se vuelve a intentar
+        if (S.session !== session) return;
+        if (!got || !(got.vault.generado > last)) continue;
+        if (takeQuotes(got)) { recompute(); if (!typing()) render(); }
+        return pricesDone(got.vault);
+      }
+      toast('Los precios están tardando más de lo normal. Aparecerán solos cuando lleguen; si no, vuelve a intentarlo.', true);
+    } catch (e) {
+      if (S.session === session) toast(e instanceof TypeError ? 'Sin conexión: no se han podido pedir los precios.' : e.message, true);
+    } finally {
+      if (pricesFor === session) pricesFor = null;
+      if (S.session) pricesTitle();
+    }
+  }
+  function pricesDone(q) {
+    const open = S.data.assets.filter((a) => a.yahoo && S.result.positions.some((p) => p.open && p.assetId === a.id));
+    const names = (l) => l.map((a) => a.ticker).join(', ');
+    const failed = open.filter((a) => (q.errores || []).includes(a.yahoo));
+    const manual = open.filter((a) => !failed.includes(a) && q.precios[a.yahoo] && a.price && !priceOf(a).auto && q.precios[a.yahoo].m === a.currency);
+    if (failed.length) toast(`Precios actualizados, menos ${names(failed)}: Yahoo no ha respondido.`, true);
+    else toast(`Precios actualizados a las ${hhmm(new Date(q.generado))}`);
+    if (manual.length) toast(`${names(manual)}: se mantiene el precio que escribiste, porque es igual de reciente o más.`, true);
   }
 
   let codesTimer = null;
@@ -448,7 +510,7 @@
     $('#demoBanner').classList.toggle('hidden', !S.demo);
     $$('#lock input[type=password]').forEach((i) => (i.value = ''));
     recompute();
-    refreshBadge();
+    refreshBadge(); pricesTitle();
     route();
     resetIdle();
     if (!S.demo && ghReady()) (opts.skipPull ? Promise.resolve(true) : ghPull()).then(syncPrices);
@@ -1700,6 +1762,7 @@
     window.addEventListener('hashchange', () => { if (S.data) route(); });
     $('#addOpBtn').addEventListener('click', () => openOp(null));
     $('#lockBtn').addEventListener('click', lock);
+    $('#pricesBtn').addEventListener('click', refreshPrices);
     $('#themeBtn').addEventListener('click', () => {
       const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = t; localStorage.setItem(THEME_KEY, t);

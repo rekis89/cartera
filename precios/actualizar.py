@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
 CENTIMOS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}  # bolsas que cotizan en céntimos
@@ -31,7 +32,7 @@ def interpretar(datos):
     if divisa in CENTIMOS:
         precio, divisa = precio / 100, CENTIMOS[divisa]
     hora = dt.datetime.fromtimestamp(meta["regularMarketTime"] + meta.get("gmtoffset", 0), dt.timezone.utc)
-    return {"p": round(precio, 8), "f": hora.date().isoformat(), "m": divisa, "n": meta.get("longName") or meta.get("shortName") or ""}
+    return {"p": round(precio, 8), "f": hora.date().isoformat(), "t": meta["regularMarketTime"], "m": divisa, "n": meta.get("longName") or meta.get("shortName") or ""}
 
 
 def consultar(codigo, esperas=(0, 3, 10)):
@@ -53,15 +54,16 @@ def main(activos, anterior, salida):
     codigos = sorted({c.strip() for c in leer(activos).values() if isinstance(c, str) and c.strip()})
     previos = leer(anterior).get("precios", {})
     precios, errores = {}, []
-    for c in codigos:
+    with ThreadPoolExecutor(4) as grupo:
+        pedidos = {c: grupo.submit(consultar, c) for c in codigos}
+    for c, pedido in pedidos.items():
         try:
-            precios[c] = consultar(c)
+            precios[c] = pedido.result()
         except RuntimeError as e:
             errores.append(c)
             print("::warning::" + str(e))
             if c in previos:
                 precios[c] = previos[c]
-        time.sleep(0.4)
     print(f"{len(codigos) - len(errores)} de {len(codigos)} precios actualizados")
     if codigos and len(errores) == len(codigos):
         return 1  # Yahoo no responde: no se toca lo publicado y GitHub avisa por correo

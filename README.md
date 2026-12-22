@@ -70,7 +70,9 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 1. Copia `precios/actualizar.py` de este repositorio a `precios/actualizar.py` del privado, y `precios/precios.yml` a `.github/workflows/precios.yml`.
 2. En la app, edita cada activo y escribe su **código de Yahoo Finance** (`SAP.DE`, `SAN.MC`, `BTC-EUR`…). La app mantiene sola la lista `precios/activos.json`.
 
-- Bajo cada precio ves su fecha y si es «auto» o «manual». Gana el más reciente; si borras el manual, vuelve el automático.
+- El botón ↻ de arriba a la derecha los pide **en el momento**: lanza esa misma tarea y espera el resultado (menos de un minuto, normalmente). Usa la llave que ya tienes, sin más permisos.
+- Yahoo da la mayoría de bolsas con unos 15 minutos de retraso.
+- Bajo cada precio ves su fecha (la hora, si es de hoy) y si es «auto» o «manual». Gana el más reciente; si borras el manual, vuelve el automático.
 - El código tiene que cotizar en la divisa del activo. Si no, la app avisa y no usa ese precio.
 - Los fondos publican su valor con unos días de retraso.
 - Yahoo no es un servicio oficial para esto: si falla, se conserva el último precio con su fecha y la app avisa.
