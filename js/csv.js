@@ -250,7 +250,7 @@
     if (report) {
       rows.push([], ['RESUMEN'],
         ['Ganancias computables', esNum(report.gains, 2)], ['Pérdidas computables', esNum(report.losses, 2)],
-        ['Dividendos brutos', esNum(report.divGross, 2)], ['Compensado este año con dividendos (25 %)', esNum(report.compCurrent, 2)],
+        ['De ellas, ventas de ETC (capital mobiliario)', esNum(report.etc, 2)], ['Dividendos brutos', esNum(report.divGross, 2)], ['Compensado entre ganancias y capital mobiliario (25 %)', esNum(report.compCurrent, 2)],
         ['Pérdidas de años anteriores aplicadas', esNum(report.compPrev, 2)], ['Base imponible del ahorro estimada', esNum(report.base, 2)],
         ['Cuota estimada', esNum(report.cuota, 2)], ['Retenciones España', esNum(report.whES, 2)],
         ['Deducción doble imposición internacional (estimada)', esNum(report.ddi, 2)], ['Resultado estimado', esNum(report.result, 2)],

@@ -211,6 +211,30 @@
     eq(r.sales[0].real, -200); eq(r.sales[0].computable, 0); eq(r.sales[1].real, 100); eq(r.sales[1].computable, -100);
   });
 
+  t('ETC: la venta es capital mobiliario y solo se compensa hasta el 25 %', () => {
+    const r = FIFO.compute({ assets: [{ id: 'o', ticker: 'O', type: 'ETC', currency: 'EUR' }, { id: 'b', ticker: 'B', type: 'Cripto', currency: 'EUR' }], ops: [
+      buy('o', '2025-01-10', 10, 100), sell('o', '2025-09-10', 10, 140), buy('b', '2025-01-10', 1, 1000), sell('b', '2025-09-10', 1, 300),
+      buy('b', '2026-01-10', 1, 100), sell('b', '2026-09-10', 1, 1100), buy('o', '2026-01-10', 10, 100), sell('o', '2026-09-10', 10, 60),
+    ] });
+    const rep = FIFO.taxReport(r);
+    eq(rep[2025].gp, -700); eq(rep[2025].etc, 400); eq(rep[2025].compCurrent, 100); eq(rep[2025].base, 300); eq(rep[2025].newCarry, 600);
+    // 2026: ganancia 1000, ETC -400 → 250 contra la ganancia; quedan 750 − 600 de 2025 = 150; se arrastran 150 de capital mobiliario
+    eq(rep[2026].compCurrent, 250); eq(rep[2026].compPrev, 600); eq(rep[2026].base, 150);
+    eq(rep[2026].pending.length, 1); eq(rep[2026].pending[0].amount, 150); eq(rep[2026].pending[0].kind === 'R' ? 1 : 0, 1);
+  });
+
+  t('Casillas de la Renta: un total por activo y las pérdidas aplazadas aparte', () => {
+    const r = FIFO.compute({ assets: [{ id: 'w', ticker: 'W', type: 'Acción', currency: 'EUR' }, { id: 'e', ticker: 'E', type: 'ETF', currency: 'EUR' }, { id: 'c', ticker: 'C', type: 'Cripto', currency: 'EUR' }], ops: [
+      buy('w', '2024-01-01', 20, 100), sell('w', '2024-05-01', 10, 130), sell('w', '2024-12-20', 10, 80), buy('w', '2025-01-10', 5, 80),
+      buy('e', '2024-01-01', 10, 10), sell('e', '2024-06-01', 10, 12),
+      buy('c', '2024-01-01', 2, 100), sell('c', '2024-06-01', 1, 150), sell('c', '2024-07-01', 1, 70),
+    ] });
+    const b = FIFO.taxBoxes(r, 2024), rep = FIFO.taxReport(r)[2024];
+    eq(b.acciones.length, 2); eq(b.acciones[0].gain, 300); eq(b.acciones[1].loss, 200); eq(b.acciones[1].lossNow, 100);
+    eq(b.etf[0].sold, 120); eq(b.etf[0].gain, 20); eq(b.cripto.length, 2); eq(b.cripto[0].gain, 50); eq(b.cripto[1].lossNow, 30);
+    eq([...b.acciones, ...b.etf, ...b.cripto].reduce((t, x) => t + x.net, 0), rep.gp);
+  });
+
   t('CSV: números en formato español e inglés', () => {
     eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
     eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);

@@ -13,7 +13,7 @@
   const S = {
     session: null, data: null, demo: false, result: null, tax: null, lastVault: null, ghSha: null,
     access: null, accessCfg: null, syncing: false,
-    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, gainYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
+    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, taxDoc: false, gainYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
   };
 
   /* ---------------- Utilidades de formato ---------------- */
@@ -872,7 +872,7 @@
     Charts.bars($('#chYears'), years, {
       empty: 'Aún no has cerrado ninguna venta',
       tip: (d) => `<b>${d.label}</b><br>Ganancias ${money(d.r.gains)}<br>Pérdidas ${money(d.r.losses)}<br><b>Neto ${signed(d.value)}</b>`,
-      onClick: (d) => { S.ui.taxYear = +d.label; location.hash = '#fiscal'; },
+      onClick: (d) => { S.ui.taxYear = +d.label; S.ui.taxDoc = false; location.hash = '#fiscal'; },
     });
   };
 
@@ -1171,10 +1171,11 @@
   };
 
   /* ===================== VISTA: FISCALIDAD ===================== */
-  const TAX_GROUP = (t) => (t === 'Cripto' ? 'Monedas virtuales' : t === 'Fondo' ? 'Fondos de inversión' : 'Acciones, ETF y ETC');
+  const TAX_GROUP = (t) => (t === 'Cripto' ? 'Monedas virtuales' : t === 'Fondo' ? 'Fondos de inversión' : t === 'ETC' ? 'ETC (oro y materias primas)' : 'Acciones y ETF');
   const taxToolbar = (years, y) => `<div class="toolbar">
       <div class="seg" id="yearSeg">${['all', ...years].map((k) => `<button data-year="${k}" class="${k === y ? 'on' : ''}" aria-pressed="${k === y}">${k === 'all' ? 'Todo' : k}</button>`).join('')}</div>
       <span class="grow"></span>
+      ${y === 'all' ? '' : `<button class="btn primary sm" id="taxDoc">Informe para la Renta ${y}</button>`}
       <button class="btn ghost sm" id="taxCsv">Exportar CSV ${y === 'all' ? 'de todo' : y}</button>
       <button class="btn ghost sm" onclick="window.print()">Imprimir</button>
     </div>`;
@@ -1182,7 +1183,7 @@
   function taxTotal() {
     const all = Object.values(S.tax).sort((a, b) => a.year - b.year);
     const t = { pending: all.length ? all[all.length - 1].pending : [] };
-    for (const k of ['salesCount', 'divCount', 'gains', 'losses', 'netGains', 'divGross', 'divFees', 'whES', 'ddi', 'compCurrent', 'compPrev', 'base', 'cuota', 'result']) t[k] = all.reduce((s, r) => s + r[k], 0);
+    for (const k of ['salesCount', 'divCount', 'gains', 'losses', 'netGains', 'gp', 'etc', 'divGross', 'divFees', 'whES', 'ddi', 'compCurrent', 'compPrev', 'base', 'cuota', 'result']) t[k] = all.reduce((s, r) => s + r[k], 0);
     return t;
   }
   function viewFiscalAll(years) {
@@ -1222,6 +1223,86 @@
         <tbody>${gs.map(([k, g]) => { const v = Object.values(g).reduce((a, b) => a + b, 0); return `<tr><td>${k}</td>${rows.map((r) => (g[r.year] === undefined ? '<td class="num faint">—</td>' : `<td class="num ${cls(g[r.year])}">${M(g[r.year], { signed: 1 })}</td>`)).join('')}<td class="num ${cls(v)}"><b>${M(v, { signed: 1 })}</b></td></tr>`; }).join('')}</tbody></table></div></div>` : ''}`;
   }
 
+  /* ---------------- Informe para la Renta ---------------- */
+  const BOXES_YEAR = 2025; // modelo 100 aprobado por la Orden HAC/277/2026 (BOE de 27/03/2026)
+  function viewRenta(y, r) {
+    const b = FIFO.taxBoxes(S.result, y);
+    const sales = S.result.sales.filter((s) => s.year === y), divs = S.result.dividends.filter((d) => d.year === y);
+    const transfers = (S.result.transfers || []).filter((t) => +t.date.slice(0, 4) === y);
+    const box = (n) => `<span class="box">${n}</span>`;
+    const sum = (rows, k) => rows.reduce((t, x) => t + x[k], 0);
+    const opt = (v) => (v > 0.005 ? M(v) : '—');
+    const who = (x) => `<b>${esc(x.name || x.ticker)}</b>${x.name && x.name !== x.ticker ? ` <span class="faint small">${esc(x.ticker)}</span>` : ''}${x.isin ? `<div class="faint small">${esc(x.isin)}</div>` : ''}${x.late ? '<div class="small warn-text">Con pérdida aplazada: ponla en un alta aparte</div>' : ''}`;
+    /** Tabla de un apartado: cols = [título, casilla, valor]; foot = casillas con la suma */
+    const table = (rows, first, cols, foot) => `<div class="table-wrap"><table class="gains-table"><thead><tr><th>${first}</th><th class="num">Ventas</th>${cols.map(([h, n]) => `<th class="num">${h}${n ? `<br>${box(n)}` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((x) => `<tr><td>${who(x)}</td><td class="num">${x.n}</td>${cols.map((c) => `<td class="num">${c[2](x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      ${foot ? `<div class="box-sums">${foot.map(([n, l, v]) => `<div>${box(n)} <span class="muted">${l}</span> <b>${M(v)}</b></div>`).join('')}</div>` : ''}`;
+    const card = (title, where, body, note) => `<div class="card"><div class="card-head"><h3>${title}<span class="sub">${where}</span></h3></div>${body}${note ? `<p class="hint">${note}</p>` : ''}</div>`;
+    const old = (rows) => { const v = sum(rows, 'oldLoss'); return v > 0.005 ? ` La adquisición incluye ${M(v)} de pérdidas que quedaron aplazadas antes: por eso puede no coincidir con la de tu bróker.` : ''; };
+    const F2 = 'Ganancias y pérdidas patrimoniales → transmisiones de elementos patrimoniales → ';
+    const std = (a, c, g, p, q) => [['Transmisión', a, (x) => M(x.sold)], ['Adquisición', c, (x) => M(x.cost)], ['Ganancia', g, (x) => opt(x.gain)], ['Pérdida', p, (x) => opt(x.loss)], ['Pérdida que cuenta este año', q, (x) => opt(x.lossNow)]];
+    const NIF = 'Pide también el NIF del fondo: suele venir en tus datos fiscales; si no, te lo da tu bróker.';
+    const out = [];
+    if (b.cripto.length) out.push(card('Criptomonedas', F2 + 'monedas virtuales', table(b.cripto, `Moneda ${box('1802')}`,
+      [['Transmisión', '1804', (x) => M(x.sold)], ['Adquisición', '1806', (x) => M(x.cost)], ['Ganancia', '1812', (x) => opt(x.gain)], ['Pérdida', '1808', (x) => opt(x.lossNow)]],
+      [['1814', 'Suma de ganancias', sum(b.cripto, 'gain')], ['1813', 'Suma de pérdidas', sum(b.cripto, 'lossNow')]]),
+      `En el tipo de contraprestación ${box('1803')} elige dinero (euros). Las ventas con ganancia y con pérdida de cada moneda van en líneas separadas; el detalle de cada venta está al final. Suele faltar en los datos fiscales: revísalo.`));
+    if (b.acciones.length) out.push(card('Acciones', F2 + 'acciones negociadas', table(b.acciones, `Empresa ${box('0327')}`, std('0328', '0331', '0332', '0337', '0338'),
+      [['0339', 'Suma de ganancias', sum(b.acciones, 'gain')], ['0340', 'Suma de pérdidas', sum(b.acciones, 'lossNow')]]), `Si alguna es una SOCIMI española, va en el apartado de fondos.${old(b.acciones)}`));
+    if (b.etf.length) out.push(card('ETF', F2 + 'instituciones de inversión colectiva del artículo 75.3.j) (fondos cotizados)', table(b.etf, `ETF ${box('2226')}`, std('2227', '2229', '2230', '2233', '2234'),
+      [['2235', 'Suma de ganancias', sum(b.etf, 'gain')], ['2236', 'Suma de pérdidas', sum(b.etf, 'lossNow')]]), NIF.replace('NIF', `NIF ${box('2225')}`) + old(b.etf)));
+    if (b.fondos.length) out.push(card('Fondos de inversión', F2 + 'instituciones de inversión colectiva', table(b.fondos, 'Fondo', std('0312', '0315', '0316', '0321', '0322'),
+      [['0324', 'Suma de ganancias', sum(b.fondos, 'gain')], ['0325', 'Suma de pérdidas', sum(b.fondos, 'lossNow')]]), NIF.replace('NIF', `NIF ${box('0311')}`) + ` Si te retuvieron un 19 %, la retención va en ${box('0603')}: cópiala de tus datos fiscales.` + old(b.fondos)));
+    if (b.etc.length || divs.length) {
+      const etc = sum(b.etc, 'net'), lines = [];
+      if (divs.length) lines.push(['0029', 'Dividendos (importe bruto)', r.divGross]);
+      if (b.etc.length) lines.push(['0031', 'Venta de ETC: transmisión de otros activos financieros', etc]);
+      if (r.divFees > 0.005) lines.push(['0037', 'Gastos de administración y depósito', r.divFees]);
+      out.push(card([b.etc.length && 'Oro y otros ETC', divs.length && 'Dividendos'].filter(Boolean).join(' · '),'Rendimientos del capital mobiliario → a integrar en la base del ahorro',
+        `<div class="tax-lines">${lines.map(([n, l, v]) => `<div class="tax-line"><span>${box(n)} ${l}</span><b>${M(v)}</b></div>`).join('')}</div>
+        ${b.etc.length ? table(b.etc, 'ETC', [['Transmisión', '', (x) => M(x.sold)], ['Adquisición', '', (x) => M(x.cost)], ['Aplazado', '', (x) => opt(x.deferred)], ['Rendimiento', '', (x) => M(x.net, { signed: 1 })]]) : ''}`,
+        b.etc.length ? `Un ETC es un valor de deuda y por eso va aquí y no con las acciones (consulta V0267-25 de Tributos, sobre un ETC de petróleo; aplicarla al oro es una interpretación razonable, no literal). Si tu bróker te retuvo un 19 % al vender, la retención va en ${box('0597')}: la app no la guarda, cópiala de tus datos fiscales.${old(b.etc)}` : ''));
+    }
+    if (r.whES > 0.005 || r.whOrigin > 0.005) out.push(card('Retenciones de dividendos', 'Lo que ya pagaste',
+      `<div class="tax-lines">${r.whES > 0.005 ? `<div class="tax-line"><span>${box('0597')} Retenido en España</span><b>${M(r.whES)}</b></div>` : ''}
+      ${r.whOrigin > 0.005 ? `<div class="tax-line"><span>Impuesto pagado en el extranjero</span><b>${M(r.whOrigin)}</b></div><div class="tax-line"><span>${box('0588')} Deducción por doble imposición (estimada)</span><b>${M(r.ddi)}</b></div>` : ''}</div>`));
+    const pend = r.pending.reduce((t, p) => t + p.amount, 0);
+    const line = (n, l, v, o) => `<div class="tax-line"><span>${n ? box(n) + ' ' : ''}${l}</span><b>${M(v, o)}</b></div>`;
+    const check = card('Para comprobar', 'Renta Web lo calcula solo. Si solo tienes estas inversiones, debería salirte casi igual',
+      `<div class="tax-lines">
+        ${line(r.gp < 0 ? '0425' : '0424', 'Saldo de ganancias y pérdidas patrimoniales', r.gp, { signed: 1 })}
+        ${b.etc.length || divs.length ? line(r.rcm < 0 ? '0430' : '0429', 'Saldo de rendimientos del capital mobiliario', r.rcm, { signed: 1 }) : ''}
+        ${r.compCurrent > 0.005 ? line('', 'Compensado entre los dos (máximo 25 %)', -r.compCurrent) : ''}
+        ${r.compPrev > 0.005 ? line('', 'Pérdidas de años anteriores aplicadas', -r.compPrev) : ''}
+        ${line('0460', 'Base imponible del ahorro', r.base)}
+        ${line('', 'Impuesto estimado por estas inversiones', r.cuota)}
+      </div>`, pend > 0.005 ? `Pérdidas que te quedan para los años siguientes: ${r.pending.map((p) => `${M(p.amount)} de ${p.year} (hasta ${p.expires})`).join(', ')}. Comprueba que aparecen en la declaración: si no, no podrás usarlas.` : 'Los intereses de cuentas no están en la app: súmalos aparte.');
+    const alerts = [];
+    if (today() < `${y + 1}-03-01`) alerts.push(['warn', '!', `${y === thisYear() ? `El año ${y} aún no ha terminado: esto es un borrador. ` : ''}Genera el informe definitivo a partir del 1 de marzo de ${y + 1}: si recompras algo en los dos meses siguientes a venderlo con pérdidas, esa pérdida se aplaza.`]);
+    if (y !== BOXES_YEAR) alerts.push(['info', 'i', `Los números de casilla son los de la Renta ${BOXES_YEAR}, el modelo con el que se hizo esta app. En la de ${y} pueden ser otros: guíate por el nombre del apartado.`]);
+    const saleRows = sales.map((s) => `<tr><td>${fd(s.date)}</td><td><b>${esc(s.ticker)}</b></td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num">${M(s.gain, { signed: 1 })}</td><td class="num">${opt(s.deferred)}</td><td class="buy-dates">${(() => { const d = [...new Set(s.matches.map((m) => m.buyDate))].sort(); return d.length > 2 ? `${fd(d[0])} a ${fd(d[d.length - 1])}` : d.map(fd).join(', '); })()}</td></tr>`).join('');
+    return `<div class="toolbar">
+      <button class="btn ghost sm" id="docBack">← Volver a Fiscalidad</button><span class="grow"></span>
+      <button class="btn primary sm" id="docPrint">Guardar en PDF o imprimir</button>
+      <button class="btn ghost sm" id="taxCsv">Exportar CSV ${y}</button></div>
+    <div class="renta">
+      <div class="card"><div class="card-head"><h3 class="renta-title">Informe para la Renta ${y}<span class="sub">Generado el ${fd(today())} · Modelo 100 · ${sales.length} ventas${divs.length ? ` y ${divs.length} dividendos` : ''}</span></h3></div>
+        ${alerts.map(([k, i, h]) => `<div class="alert ${k}" style="margin-bottom:8px"><span class="ico">${i}</span><div>${h}</div></div>`).join('')}
+        ${out.length ? `<ol class="steps">
+          <li>En la web de la Agencia Tributaria, descarga tus <b>datos fiscales</b> de ${y} y compáralos con este informe.</li>
+          <li>Abre <b>Renta Web</b> y ve a cada apartado de abajo. Lo que ya esté, compruébalo; lo que falte, añádelo con estos importes.</li>
+          <li>Las comisiones ya están incluidas en la transmisión y la adquisición: no las restes otra vez.</li>
+          <li>Guarda este informe y los extractos de tus brókers. No hay que enviarlos: solo los necesitas si Hacienda te los pide.</li></ol>`
+          : '<p class="muted">Este año no hay ventas ni dividendos: no tienes nada que declarar por lo que hay en la app.</p>'}</div>
+      ${out.join('')}
+      ${out.length ? check : ''}
+      ${transfers.length ? card('Traspasos entre fondos', 'No se declaran', `<p class="muted" style="margin:0">Hiciste ${transfers.length} traspaso${transfers.length > 1 ? 's' : ''} en ${y}. No tributan hasta que vendas: no pongas nada.</p>`) : ''}
+      ${sales.length ? `<div class="card renta-annex"><div class="card-head"><h3>Anexo: detalle de las ventas<span class="sub">Por si Hacienda te pide justificarlas</span></h3></div>
+        <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Activo</th><th class="num">Cantidad</th><th class="num">Transmisión</th><th class="num">Adquisición</th><th class="num">Resultado</th><th class="num">Aplazado</th><th>Comprado</th></tr></thead><tbody>${saleRows}</tbody></table></div></div>` : ''}
+      <p class="disclaimer">Estimación hecha con las operaciones que has registrado. No sustituye a tus datos fiscales ni a un asesor.</p>
+    </div>`;
+  }
+
   function viewFiscal() {
     const years = Object.keys(S.tax).map(Number).filter((y) => S.tax[y].salesCount || S.tax[y].divCount || y === thisYear()).sort((a, b) => b - a);
     if (!years.length) return emptyState_html('Sin datos fiscales', 'Cuando registres ventas o dividendos verás aquí lo que declarar.');
@@ -1229,11 +1310,12 @@
     if (!S.ui.taxYear || !S.tax[S.ui.taxYear]) S.ui.taxYear = years.includes(thisYear()) && (S.tax[thisYear()].salesCount || S.tax[thisYear()].divCount) ? thisYear() : years.find((y) => S.tax[y].salesCount || S.tax[y].divCount) || years[0];
     const y = S.ui.taxYear;
     const r = S.tax[y];
+    if (S.ui.taxDoc) return viewRenta(y, r);
     const sales = S.result.sales.filter((s) => s.year === y);
     const divs = S.result.dividends.filter((d) => d.year === y);
     const transfers = (S.result.transfers || []).filter((t) => +t.date.slice(0, 4) === y);
     const groups = {};
-    sales.forEach((s) => { const k = TAX_GROUP(s.assetType); groups[k] = (groups[k] || 0) + s.computable; });
+    sales.filter((s) => s.assetType !== 'ETC').forEach((s) => { const k = TAX_GROUP(s.assetType); groups[k] = (groups[k] || 0) + s.computable; });
     const br = r.brackets.map(([lim, rate], i, arr) => {
       const from = i ? arr[i - 1][0] : 0;
       return `${(rate * 100).toFixed(0)} % ${lim === Infinity ? `desde ${from.toLocaleString('es-ES', { useGrouping: 'always' })} €` : `hasta ${lim.toLocaleString('es-ES', { useGrouping: 'always' })} €`}`;
@@ -1263,9 +1345,10 @@
       <div class="card"><div class="card-head"><h3>Cálculo estimado ${y}<span class="sub">Base imponible del ahorro</span></h3></div>
         <div class="tax-lines">
           ${Object.keys(groups).length > 1 ? Object.entries(groups).map(([k, v]) => `<div class="tax-line small"><span class="muted">↳ ${k}</span><span class="${cls(v)}">${M(v, { signed: 1 })}</span></div>`).join('') : ''}
-          <div class="tax-line"><span>Saldo ganancias/pérdidas</span><b>${M(r.netGains, { signed: 1 })}</b></div>
+          <div class="tax-line"><span>Saldo de ganancias y pérdidas patrimoniales</span><b>${M(r.gp, { signed: 1 })}</b></div>
+          ${sales.some((s) => s.assetType === 'ETC') ? `<div class="tax-line"><span>Ventas de ETC (capital mobiliario)</span><b>${M(r.etc, { signed: 1 })}</b></div>` : ''}
           <div class="tax-line"><span>Dividendos brutos − gastos</span><b>${M(r.divGross - r.divFees)}</b></div>
-          ${r.compCurrent ? `<div class="tax-line"><span>Pérdidas compensadas con dividendos (máx. 25 %)</span><b>${M(-r.compCurrent)}</b></div>` : ''}
+          ${r.compCurrent ? `<div class="tax-line"><span>Compensado entre ganancias y capital mobiliario (máx. 25 %)</span><b>${M(-r.compCurrent)}</b></div>` : ''}
           ${r.compPrev ? `<div class="tax-line"><span>Pérdidas de años anteriores aplicadas</span><b>${M(-r.compPrev)}</b></div>` : ''}
           <div class="tax-line"><span>Base del ahorro</span><b>${M(r.base)}</b></div>
           <div class="tax-line"><span>Cuota íntegra (${(r.avgRate * 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} % medio)</span><b>${M(r.cuota)}</b></div>
@@ -1276,7 +1359,7 @@
         ${r.newCarry ? `<div class="alert warn" style="margin-top:12px"><span class="ico">!</span><div>Este año queda un saldo negativo de ${M(r.newCarry)} que podrás compensar hasta ${y + 4}.</div></div>` : ''}
         ${pendingTotal > 0.005 ? `<div class="alert info" style="margin-top:8px"><span class="ico">i</span><div>Pérdidas pendientes para años siguientes: ${r.pending.map((p) => `${M(p.amount)} de ${p.year} (hasta ${p.expires})`).join(', ')}.</div></div>` : ''}
         ${r.expired.length ? `<div class="alert warn" style="margin-top:8px"><span class="ico">!</span><div>Han caducado pérdidas de ${r.expired.map((e) => e.year).join(', ')} sin compensar.</div></div>` : ''}
-        <p class="disclaimer">Tramos ${y}: ${br}.<br>Estimación orientativa de la parte del ahorro (no incluye intereses de cuentas ni otros rendimientos). En Renta Web: acciones y ETF en «transmisión de acciones admitidas a negociación», reembolsos de fondos en «transmisión de acciones o participaciones de IIC», cripto en «transmisión de monedas virtuales» y dividendos en «Rendimientos del capital mobiliario». La regla de los dos meses solo se aplica a valores cotizados (no a cripto ni a fondos). Contrasta siempre con los datos fiscales de tu bróker.</p>
+        <p class="disclaimer">Tramos ${y}: ${br}.<br>Estimación orientativa de la parte del ahorro (no incluye intereses de cuentas ni otros rendimientos). Los ETC (oro, materias primas) se tratan como rendimiento del capital mobiliario, según la consulta V0267-25 de Tributos. En «Informe para la Renta» tienes cada importe con su casilla. La regla de los dos meses solo se aplica a valores cotizados (no a cripto ni a fondos). Contrasta siempre con los datos fiscales de tu bróker.</p>
       </div>
       <div class="card"><div class="card-head"><h3>Dividendos ${y}</h3></div>
       ${divs.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Valor</th><th class="num">Bruto</th><th class="num">Ret. origen</th><th class="num">Ret. España</th><th class="num">Gastos</th><th class="num">Neto</th></tr></thead><tbody>
@@ -1296,6 +1379,10 @@
   afterRender.fiscal = () => {
     $$('#yearSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.taxYear = b.dataset.year === 'all' ? 'all' : +b.dataset.year; render(); }));
     $$('[data-year-row]').forEach((tr) => tr.addEventListener('click', () => { S.ui.taxYear = +tr.dataset.yearRow; render(); window.scrollTo(0, 0); }));
+    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
+    on('#taxDoc', () => { S.ui.taxDoc = true; render(); window.scrollTo(0, 0); });
+    on('#docBack', () => { S.ui.taxDoc = false; render(); window.scrollTo(0, 0); });
+    on('#docPrint', () => { const t = document.title; document.title = `Informe Renta ${S.ui.taxYear}`; window.print(); document.title = t; });
     const csv = $('#taxCsv');
     if (csv) csv.addEventListener('click', () => {
       const y = S.ui.taxYear;

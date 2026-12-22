@@ -302,6 +302,42 @@
    *  - Saldo negativo de G compensa hasta el 25 % de R del mismo año.
    *  - El resto se arrastra 4 años: primero contra G, después contra R (mismo límite del 25 %).
    */
+  const isDebt = (x) => x.assetType === 'ETC';
+
+  /**
+   * Ventas de un año agrupadas como las pide el modelo 100: un total por activo, redondeado a céntimos.
+   * Las ventas con pérdida aplazada (regla de los 2 meses) van en su propia línea, porque la pérdida
+   * se declara entera pero solo computa una parte. En cripto se separan ganancias y pérdidas.
+   */
+  function taxBoxes(result, year) {
+    const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+    const section = (x) => (isDebt(x) ? 'etc' : x.assetType === 'Cripto' ? 'cripto' : x.assetType === 'Fondo' ? 'fondos' : x.assetType === 'ETF' ? 'etf' : 'acciones');
+    const out = { etc: [], cripto: [], fondos: [], etf: [], acciones: [] };
+    const map = new Map();
+    for (const x of result.sales.filter((q) => q.year === +year)) {
+      const sec = section(x), late = x.deferred > 0.005;
+      const key = [sec, x.assetId, late, sec === 'cripto' && x.gain < 0].join('|');
+      if (!map.has(key)) {
+        const row = { assetId: x.assetId, ticker: x.ticker, name: x.name, isin: x.isin, late, n: 0, sold: 0, cost: 0, deferred: 0, oldLoss: 0 };
+        map.set(key, row); out[sec].push(row);
+      }
+      const row = map.get(key);
+      row.n++; row.sold += x.proceeds; row.cost += x.cost; row.deferred += x.deferred;
+      row.oldLoss += x.matches.reduce((t, m) => t + (m.washAdj || 0), 0);
+    }
+    for (const rows of Object.values(out)) {
+      for (const row of rows) {
+        row.sold = r2(row.sold); row.cost = r2(row.cost); row.deferred = r2(row.deferred); row.oldLoss = r2(row.oldLoss);
+        const net = r2(row.sold - row.cost);
+        row.gain = Math.max(0, net); row.loss = Math.max(0, -net);
+        row.lossNow = r2(Math.max(0, row.loss - row.deferred));
+        row.net = r2(row.gain - row.lossNow);
+      }
+      rows.sort((a, b) => a.ticker.localeCompare(b.ticker) || a.late - b.late || b.gain - a.gain);
+    }
+    return out;
+  }
+
   function taxReport(result, opts) {
     opts = opts || {};
     const years = new Set();
@@ -312,7 +348,7 @@
     if (sorted.length) for (let y = sorted[0]; y <= sorted[sorted.length - 1]; y++) years.add(y);
     const all = [...years].sort((a, b) => a - b);
 
-    const carries = []; // {year, amount}
+    const carries = []; // {year, amount, kind: 'G' ganancias patrimoniales | 'R' capital mobiliario}
     const out = {};
     for (const y of all) {
       const ys = result.sales.filter((s) => s.year === y);
@@ -327,43 +363,46 @@
       const whES = yd.reduce((s, x) => s + x.whES, 0);
       const foreignGross = yd.filter((x) => x.whOrigin > 0).reduce((s, x) => s + x.gross, 0);
 
-      let G = gains + losses;
-      let R = Math.max(0, divGross - divFees);
-      const limitR = 0.25 * R;
-      let usedR = 0;
-      let compCurrent = 0;
+      // Los ETC (oro, materias primas) son valores de deuda: su venta es rendimiento del capital mobiliario (DGT V0267-25)
+      const etc = ys.filter(isDebt).reduce((s, x) => s + x.computable, 0);
+      const gp = gains + losses - etc;
+      const rcm = divGross - divFees + etc;
+      const bal = { G: gp, R: rcm };
+      const limit = { G: 0.25 * Math.max(0, gp), R: 0.25 * Math.max(0, rcm) };
+      const other = { G: 'R', R: 'G' };
+      /** Resta una pérdida del tipo k al saldo positivo del otro tipo, con el límite conjunto del 25 %. */
+      const cross = (k, amount) => {
+        const o = other[k], u = Math.max(0, Math.min(amount, limit[o], bal[o]));
+        bal[o] -= u; limit[o] -= u; return u;
+      };
 
-      // 1) Pérdidas del propio año contra el 25 % de los dividendos
-      if (G < 0) {
-        compCurrent = Math.min(-G, limitR);
-        R -= compCurrent; G += compCurrent; usedR += compCurrent;
-      }
-      // 2) Pérdidas de años anteriores (máx. 4 años)
+      // 1) Saldo negativo del propio año contra el 25 % del otro tipo de renta
+      let compCurrent = 0;
+      for (const k of ['G', 'R']) if (bal[k] < 0) { const u = cross(k, -bal[k]); bal[k] += u; compCurrent += u; }
+      // 2) Pérdidas de años anteriores (máx. 4 años): primero con su mismo tipo y luego con el otro
       const expired = [];
       let compPrev = 0;
       for (const c of carries) {
         if (c.amount <= 0.005) continue;
         if (y - c.year > 4) { expired.push({ ...c }); c.amount = 0; continue; }
-        if (G > 0) { const u = Math.min(c.amount, G); G -= u; c.amount -= u; compPrev += u; }
-        if (c.amount > 0 && R > 0) {
-          const u = Math.min(c.amount, limitR - usedR, R);
-          if (u > 0) { R -= u; c.amount -= u; usedR += u; compPrev += u; }
-        }
+        if (bal[c.kind] > 0) { const u = Math.min(c.amount, bal[c.kind]); bal[c.kind] -= u; c.amount -= u; compPrev += u; }
       }
+      for (const c of carries) if (c.amount > 0.005) { const u = cross(c.kind, c.amount); c.amount -= u; compPrev += u; }
       // 3) Lo que quede negativo se arrastra
       let newCarry = 0;
-      if (G < 0) { newCarry = -G; carries.push({ year: y, amount: -G }); G = 0; }
+      for (const k of ['G', 'R']) if (bal[k] < 0) { newCarry -= bal[k]; carries.push({ year: y, amount: -bal[k], kind: k }); bal[k] = 0; }
+      const G = bal.G, R = bal.R;
 
       const base = G + R;
       const cuota = progressiveTax(base, y);
       const avgRate = base > 0 ? cuota / base : 0;
       const ddi = Math.min(whOrigin, foreignGross * avgRate);
       const pending = carries.filter((c) => c.amount > 0.005 && y - c.year < 4)
-        .map((c) => ({ year: c.year, amount: c.amount, expires: c.year + 4 }));
+        .map((c) => ({ year: c.year, amount: c.amount, kind: c.kind, expires: c.year + 4 }));
 
       out[y] = {
         year: y, salesCount: ys.length, divCount: yd.length,
-        gainsRaw, deferred, gains, losses, netGains: gains + losses,
+        gainsRaw, deferred, gains, losses, netGains: gains + losses, gp, etc, rcm,
         divGross, divFees, whOrigin, whES, compCurrent, compPrev, newCarry,
         expired, pending, base, cuota, avgRate, ddi,
         result: cuota - whES - ddi,
@@ -383,7 +422,7 @@
     return (p.cost + flat) * p.fxNow / (p.qty * (1 - pct));
   }
 
-  const api = { compute, breakEven, washApplies, taxReport, progressiveTax, brackets, addMonths, sortOps, toEur };
+  const api = { compute, breakEven, washApplies, taxReport, taxBoxes, progressiveTax, brackets, addMonths, sortOps, toEur };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FIFO = api;
 })(typeof window !== 'undefined' ? window : globalThis);

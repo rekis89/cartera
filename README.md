@@ -86,6 +86,10 @@ En Posiciones, «Vender a 0 €» es el precio al que tendrías que vender toda 
 
 En Resumen y en Posiciones, los botones de año muestran lo ganado o perdido con las ventas hechas ese año y los dividendos cobrados, con las comisiones descontadas. Posiciones añade el detalle por activo. Es el dinero real; lo que cuenta para Hacienda, con la regla de los dos meses, está en Fiscalidad, que también tiene un botón «Todo» con cada año y el total.
 
+## Informe para la Renta
+
+En Fiscalidad, «Informe para la Renta» ordena las ventas y los dividendos del año como los pide el modelo 100, con el importe de cada casilla y un anexo con cada venta. Se puede guardar en PDF. Las casillas son las de la Renta 2025 (Orden HAC/277/2026, BOE de 27/03/2026) y están en `viewRenta`, en `js/app.js`: si Hacienda las cambia, hay que actualizarlas ahí.
+
 ## Seguridad
 
 - Cifrado AES-256-GCM; la clave se deriva de tu contraseña con PBKDF2-SHA256 (600.000 iteraciones). Todo ocurre en tu navegador.
@@ -124,6 +128,7 @@ Volver a importar el mismo fichero no duplica operaciones (se detectan por fecha
 - FIFO por valor (todas tus cuentas/brókers juntos), como exige Hacienda para valores homogéneos.
 - Valor de adquisición = importe en € + comisiones + impuestos de la compra. Valor de transmisión = importe en € − comisiones − impuestos de la venta.
 - Regla de los dos meses solo para valores cotizados (acciones, ETF, ETC). No se aplica a cripto ni a fondos.
+- **ETC** (oro, materias primas): al ser valores de deuda, su venta es rendimiento del capital mobiliario (consulta V0267-25 de la DGT), no ganancia patrimonial. Entre los dos tipos de renta solo se compensan pérdidas hasta el 25 %.
 - **Traspasos entre fondos** (art. 94 LIRPF): no tributan; las participaciones nuevas heredan el coste y las fechas originales.
 - **Cripto**: cada venta o permuta (cripto→cripto) tributa. La comisión en especie de la compra forma parte del coste; las comisiones de red al mover monedas entre tus wallets se registran como `ajuste` (no son venta y el coste se reparte entre lo que queda).
 - No incluye: derechos de suscripción, opciones/derivados, staking, intereses de cuentas, ni el resto de tu declaración. Es una **estimación**: contrasta con el informe fiscal de tu bróker.
