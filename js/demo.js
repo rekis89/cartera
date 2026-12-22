@@ -43,8 +43,14 @@
       op('sell', 'a-nvda', '2026-06-15', { qty: 20, price: 165.2, fx: 1.1520, fee: 2 }),
       op('dividend', 'a-san', '2026-11-03', { amount: 103.5, withholdingES: 19.67 }),
     ];
+    const row = (bank, type, state, tin, amount) => ({ bank, type, state, tin, months: 12, amount });
+    const snap = (date, a, b, c, d) => ({ id: 'm' + date, date, rows: [
+      row('Banco Norte', 'Nómina', 'Disponible', 0, a), row('Banco Norte', 'Tarjeta', 'Disponible', 0, -120),
+      row('Banco Digital', 'Cuenta remunerada', 'Disponible', 2.25, b), row('Banco Digital', 'Depósito', 'Invertido', 2.6, c), row('Mi bróker', 'Inversión', 'Invertido', 6, d)] });
+    const money = [snap('2026-06-30', 1850, 9200, 0, 21400), snap('2026-07-31', 2310, 9700, 0, 21950), snap('2026-08-31', 1420, 7900, 3000, 22300),
+      snap('2026-09-30', 1980, 8400, 3000, 21800), snap('2026-10-31', 2140, 8900, 3000, 22900), snap('2026-11-30', 2405, 9600, 3000, 23650)];
     return {
-      version: 1, assets, ops,
+      version: 1, assets, ops, money,
       settings: { theme: 'dark', washRule: true, autoLockMin: 15, fxRates: { USD: 1.17 }, fxDate: '2026-12-19', github: {} },
     };
   };

@@ -8,7 +8,7 @@
   const PRIV_KEY = 'cartera-fifo/privacy';
   const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
   const TYPE_LABEL = { buy: 'Compra', sell: 'Venta', dividend: 'Dividendo', split: 'Split', transfer: 'Traspaso', adjust: 'Ajuste' };
-  const VIEWS = { resumen: 'Resumen', posiciones: 'Posiciones', operaciones: 'Operaciones', fiscal: 'Fiscalidad', activos: 'Activos', ajustes: 'Ajustes' };
+  const VIEWS = { resumen: 'Resumen', posiciones: 'Posiciones', operaciones: 'Operaciones', fiscal: 'Fiscalidad', activos: 'Activos', money: 'Money', ajustes: 'Ajustes' };
 
   const S = {
     session: null, data: null, demo: false, result: null, tax: null, lastVault: null, ghSha: null,
@@ -813,7 +813,8 @@
     Charts.hideTip();
     $('#viewTitle').textContent = VIEWS[S.view];
     $$('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === S.view));
-    const fn = { resumen: viewResumen, posiciones: viewPosiciones, operaciones: viewOperaciones, fiscal: viewFiscal, activos: viewActivos, ajustes: viewAjustes }[S.view];
+    const fn = { resumen: viewResumen, posiciones: viewPosiciones, operaciones: viewOperaciones, fiscal: viewFiscal, activos: viewActivos, money: viewMoney, ajustes: viewAjustes }[S.view];
+    $('#addOpBtn').classList.toggle('hidden', S.view === 'money'); // Money tiene su propio botón
     const scroll = window.scrollY;
     $('#view').innerHTML = fn();
     afterRender[S.view] && afterRender[S.view]();
@@ -1847,6 +1848,215 @@
     if (up) up.addEventListener('click', updateFxRates);
   };
 
+  /* ===================== VISTA: MONEY ===================== */
+  const monthName = (iso, long) => new Date(iso + 'T12:00:00').toLocaleDateString('es-ES', { month: long ? 'long' : 'short', year: long ? 'numeric' : '2-digit' }).replace('.', '');
+  const pctPlain = (v, d) => (v * 100).toLocaleString('es-ES', { maximumFractionDigits: d === undefined ? 1 : d }) + ' %';
+  const tinText = (v) => (+v).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' %';
+  /** Color fijo de cada banco: por el orden en que apareció, para que no cambie de un mes a otro. */
+  function bankColor(name) {
+    const seen = [];
+    for (const s of Money.sort(S.data.money)) for (const r of s.rows) { const k = Money.norm(r.bank); if (!seen.includes(k)) seen.push(k); }
+    return PALETTE[Math.max(0, seen.indexOf(Money.norm(name))) % PALETTE.length];
+  }
+  const bankBadge = (name) => `<span class="tk-badge" style="background:${bankColor(name)}">${esc((/\s/.test(name.trim()) ? name.trim().split(/\s+/).map((w) => w[0]).join('') : name.trim()).slice(0, 3).toUpperCase() || '?')}</span>`;
+
+  function viewMoney() {
+    const hist = Money.history(S.data.money);
+    if (!hist.length) {
+      return `<div class="card empty" style="padding:48px 20px"><h3>Aquí verás todo tu dinero, mes a mes</h3>
+        <p>Apunta cuánto tienes en cada banco y qué interés te da. Al mes siguiente las cuentas ya estarán puestas: solo cambias los importes.</p>
+        <div class="row gap" style="justify-content:center;flex-wrap:wrap;margin-top:16px">
+          <button class="btn primary" data-money="new"><i class="ic ic-plus"></i>Apuntar mi dinero</button>
+          <button class="btn ghost" data-money="import">Traerlo de Excel</button></div></div>`;
+    }
+    let at = hist.findIndex((h) => h.id === S.ui.moneyId);
+    if (at < 0) at = hist.length - 1;
+    const h = hist[at], first = hist[0], since = h.total - first.total, share = (v) => (h.total > 0 ? pctPlain(v / h.total) : '—');
+    const change = (v, r) => `<span class="${cls(v)}">${M(v, { signed: 1 })}${r === null || r === undefined ? '' : ' · ' + pct(r)}</span>`;
+    const account = (r) => `<div class="acc ${r.amount ? '' : 'zero'}"><div><span class="acc-name">${esc(r.type)}</span>
+        <span class="small faint">${r.state === Money.INVESTED ? 'Invertido' : 'Disponible'}${r.tin && r.amount > 0 ? ` · ${Money.isInvestment(r) ? 'esperas un' : 'te da un'} ${tinText(r.tin)}` : ''}</span></div>
+        <div class="num"><b>${M(r.amount)}</b>${h.prev !== null && Math.abs(r.change) > 0.005 ? `<span class="small ${cls(r.change)}">${M(r.change, { signed: 1 })}</span>` : ''}</div></div>`;
+    const bank = (b) => `<div class="card bank-card"><div class="bank-head">${bankBadge(b.name)}<div class="grow"><div class="tk-name">${esc(b.name)}</div><div class="small faint">${share(b.total)} de tu dinero</div></div>
+        <div class="num"><div class="bank-total">${M(b.total)}</div>${h.prev !== null && Math.abs(b.total - b.prev) > 0.005 ? `<div class="small ${cls(b.total - b.prev)}">${M(b.total - b.prev, { signed: 1 })}</div>` : ''}</div></div>
+      ${b.rows.filter((r) => r.amount || r.prev).map(account).join('')}
+      ${b.net > 0.5 ? `<div class="bank-foot small"><span class="muted">Intereses en un año</span><b class="pos">${M(b.net, { signed: 1 })}</b></div>` : ''}</div>`;
+    const bars = h.banks.filter((b) => b.total > 0), whole = Math.max(h.total, bars.length ? bars[0].total : 1);
+    return `
+    <div class="toolbar">
+      <div class="row gap-s month-nav"><button class="icon-btn" data-step="-1" ${at ? '' : 'disabled'} title="Anterior" aria-label="Apunte anterior">‹</button>
+        <select id="moneyDate" aria-label="Fecha del apunte">${hist.slice().reverse().map((x) => `<option value="${esc(x.id)}" ${x.id === h.id ? 'selected' : ''}>${fd(x.date)}</option>`).join('')}</select>
+        <button class="icon-btn" data-step="1" ${at < hist.length - 1 ? '' : 'disabled'} title="Siguiente" aria-label="Apunte siguiente">›</button></div>
+      <button class="btn ghost sm" data-money="edit">Editar</button>
+      <span class="grow"></span>
+      <button class="btn ghost sm" data-money="import">Traer de Excel</button>
+      <button class="btn primary sm" data-money="new"><i class="ic ic-plus"></i>Añadir mes</button>
+    </div>
+    <div class="kpis money-kpis"><div class="kpi hero"><div class="lbl">Tu dinero en ${monthName(h.date, true)}</div><div class="val">${M(h.total)}</div>
+        <div class="delta">${h.change === null ? '<span class="muted">Es tu primer apunte</span>' : `${change(h.change, h.rate)} <span class="muted nowrap">desde el ${fd(hist[at - 1].date)}</span>`}</div></div>
+      <div class="kpi"><div class="lbl">Disponible</div><div class="val">${M(h.free)}</div><div class="delta muted">${share(h.free)} del total</div></div>
+      <div class="kpi"><div class="lbl">Invertido</div><div class="val">${M(h.invested)}</div><div class="delta muted">${share(h.invested)} del total</div></div>
+      <div class="kpi"><div class="lbl">Intereses en un año</div><div class="val ${cls(h.interest.net)}">${M(h.interest.net, { signed: 1 })}</div>
+        <div class="delta muted">unos ${M(h.interest.net / 12)} al mes, limpios</div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><h3>Mes a mes<span class="sub">${at && hist.length > 1 ? `${since >= 0 ? 'Tienes' : 'Has bajado'} ${M(Math.abs(since))} ${since >= 0 ? 'más que' : 'desde'} el ${fd(first.date)}` : 'Todo tu dinero en cada apunte'}</span></h3>
+        <div class="legend"><span><i class="lg-1"></i>Disponible</span><span><i class="lg-2"></i>Invertido</span></div></div>
+        <div class="chart" id="chMoney"></div></div>
+      <div class="card"><div class="card-head"><h3>Dónde está<span class="sub">Parte de tu dinero en cada banco</span></h3></div>
+        <div class="weights banks">${bars.map((b) => `<div class="w-row"><b title="${esc(b.name)}">${esc(b.name)}</b><div class="bar"><i style="width:${Math.max(1, b.total / whole * 100).toFixed(2)}%"></i></div><span class="num">${share(b.total)}</span></div>`).join('')}</div></div>
+    </div>
+    <h3 class="section-h">Tus cuentas a ${fd(h.date)}</h3>
+    <div class="bank-grid">${h.banks.map(bank).join('')}</div>
+    <p class="hint money-note">Los intereses son una estimación: suponen que dejas el dinero donde está y restan el 19 % que se queda Hacienda.${h.hoped.net > 0.5 ? ` No incluyen las inversiones; con la rentabilidad que has puesto darían unos ${M(h.hoped.net)} más, pero eso no está asegurado.` : ''}</p>
+    <div class="card"><div class="card-head"><h3>Todos los apuntes<span class="sub">Pulsa uno para verlo arriba</span></h3></div>
+      <div class="table-wrap"><table class="gains-table money-table"><thead><tr><th>Fecha</th><th class="num">Total</th><th class="num">Cambio</th><th class="num">Disponible</th><th class="num">Invertido</th></tr></thead>
+        <tbody>${hist.slice().reverse().map((x) => `<tr class="click ${x.id === h.id ? 'now' : ''}" data-snap="${esc(x.id)}"><td class="nowrap">${fd(x.date)}</td><td class="num"><b>${M(x.total)}</b></td>
+          <td class="num ${cls(x.change)}">${x.change === null ? '—' : `${M(x.change, { signed: 1 })}${rate(x.change, x.prev)}`}</td><td class="num">${M(x.free)}</td><td class="num">${M(x.invested)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+  afterRender.money = () => {
+    const hist = Money.history(S.data.money);
+    const go = (id, up) => { S.ui.moneyId = id; render(); if (up) window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    $$('[data-money]').forEach((b) => b.addEventListener('click', () => {
+      const act = b.dataset.money;
+      if (act === 'import') return openMoneyImport();
+      openMoney(act === 'edit' ? S.data.money.find((s) => s.id === $('#moneyDate').value) : null);
+    }));
+    const sel = $('#moneyDate');
+    if (!sel) return;
+    sel.addEventListener('change', () => go(sel.value));
+    const at = hist.findIndex((x) => x.id === sel.value);
+    $$('[data-step]').forEach((b) => b.addEventListener('click', () => go(hist[at + +b.dataset.step].id)));
+    $$('[data-snap]').forEach((tr) => tr.addEventListener('click', () => go(tr.dataset.snap, true)));
+    Charts.stack($('#chMoney'), hist.map((x) => ({ id: x.id, label: monthName(x.date), parts: [x.free, x.invested], total: x.total, x })), {
+      label: 'Dinero disponible e invertido en cada apunte', selected: sel.value, onClick: (d) => go(d.id),
+      tip: ({ x }) => `<span class="muted">${fd(x.date)}</span><br><b>${money(x.total)}</b>${x.change === null ? '' : ` <span class="${cls(x.change)}">${signed(x.change)}</span>`}<br>Disponible ${money(x.free)}<br>Invertido ${money(x.invested)}`,
+    });
+  };
+
+  /** Alta o edición de un apunte. Uno nuevo trae las cuentas del último, para cambiar solo los importes. */
+  function openMoney(snap) {
+    const list = Money.sort(S.data.money), last = list[list.length - 1];
+    const before = snap ? list[list.indexOf(snap) - 1] : last;
+    const seed = snap ? snap.rows : last ? last.rows : [{ bank: '', type: 'Cuenta', state: Money.FREE, tin: 0, months: 12, amount: null }];
+    const names = (k) => [...new Set(list.flatMap((s) => s.rows.map((r) => r[k])))].sort((a, b) => a.localeCompare(b));
+    const types = [...new Set([...names('type'), 'Cuenta', 'Cuenta remunerada', 'Nómina', 'Depósito', 'Inversión', 'Tarjeta'])];
+    const live = (bank) => { // valor de hoy de ese bróker en la cartera
+      const p = S.result.positions.filter((x) => x.open && Money.norm(assetBroker(x.assetId)) === Money.norm(bank));
+      return p.length ? totals(p).value : null;
+    };
+    const eurIn = (v) => (+v).toFixed(2).replace('.', ',');
+    const rowHtml = (r, open) => {
+      const val = Money.isInvestment(r) && r.bank ? live(r.bank) : null;
+      return `<div class="mrow ${open ? 'open' : ''}"><div class="mrow-main">
+          <button type="button" class="mrow-name" data-toggle aria-expanded="${!!open}"><b></b><span class="small faint"></span></button>
+          <input name="amount" class="num" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Dinero" value="${r.amount === null ? '' : eurIn(r.amount)}"></div>
+        ${val !== null ? `<button type="button" class="link small" data-live="${val.toFixed(2)}">Poner lo que vale hoy en tu cartera: ${money(val)}</button>` : ''}
+        <div class="mrow-more">
+          <label class="field"><span>Banco</span><input name="bank" list="mBanks" autocomplete="off" value="${esc(r.bank)}"></label>
+          <label class="field"><span>Cuenta</span><input name="type" list="mTypes" autocomplete="off" value="${esc(r.type)}"></label>
+          <label class="field"><span>Estado</span><select name="state"><option>${Money.FREE}</option><option ${r.state === Money.INVESTED ? 'selected' : ''}>${Money.INVESTED}</option></select></label>
+          <label class="field"><span>Interés al año (%)</span><input name="tin" inputmode="decimal" autocomplete="off" value="${toInput(r.tin || '')}" placeholder="0"></label>
+          <label class="field"><span>Meses que dura</span><input name="months" inputmode="numeric" autocomplete="off" value="${r.months === undefined ? 12 : r.months}"></label>
+          <button type="button" class="btn danger ghost sm" data-del>Quitar cuenta</button></div></div>`;
+    };
+    const d = modal(`<header class="modal-head"><h2>${snap ? 'Editar apunte' : 'Tu dinero hoy'}</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="moneyForm" class="stack" novalidate>
+        <label class="field" style="max-width:200px"><span>Fecha</span><input type="date" name="date" value="${snap ? snap.date : today()}"></label>
+        <p class="hint">${!snap && last ? `Están las cuentas del ${fd(last.date)}. Cambia los importes que hayan variado.` : 'Escribe lo que hay en cada cuenta. Si debes dinero en una tarjeta, ponlo en negativo.'} Pulsa el nombre para cambiar el interés, el banco o quitarla.</p>
+        <div id="mRows">${seed.map((r) => rowHtml(r, !r.bank)).join('')}</div>
+        <button type="button" class="btn ghost sm" id="mAdd"><i class="ic ic-plus"></i>Añadir cuenta</button>
+        <datalist id="mBanks">${names('bank').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+        <datalist id="mTypes">${types.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+        <div class="mtotal"><span>Total</span><span class="num" id="mTotal"></span></div>
+        <footer class="modal-foot">${snap ? '<button type="button" class="btn danger ghost" id="mDel">Eliminar apunte</button>' : ''}<span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></footer>
+      </form>`);
+    const f = $('#moneyForm', d), box = $('#mRows', d), at = (row, k) => $(`[name="${k}"]`, row);
+    const amountOf = (row) => { const v = at(row, 'amount').value.trim(); return v === '' ? 0 : CSV.parseNum(v.replace(/[−–]/g, '-'), true); };
+    const tinOf = (row) => { const v = at(row, 'tin').value.trim(); return v === '' ? 0 : CSV.parseNum(v); };
+    const was = before ? Money.summary(before).total : null;
+    const paint = () => {
+      let total = 0;
+      for (const row of $$('.mrow', box)) {
+        const v = amountOf(row), tin = tinOf(row); total += v || 0;
+        $('.mrow-name b', row).textContent = at(row, 'bank').value.trim() || 'Cuenta nueva';
+        $('.mrow-name span', row).textContent = [at(row, 'type').value.trim(), tin > 0 ? tinText(tin) : ''].filter(Boolean).join(' · ');
+        at(row, 'amount').classList.toggle('bad', isNaN(v));
+        const lv = $('[data-live]', row); if (lv) lv.classList.toggle('hidden', f.date.value !== today() || Math.abs(+lv.dataset.live - v) < 0.005);
+      }
+      $('#mTotal', f).innerHTML = `<b>${M(total)}</b>${was === null ? '' : `<span class="small ${cls(total - was)}">${M(total - was, { signed: 1 })} desde el ${fd(before.date)}</span>`}`;
+    };
+    f.addEventListener('input', paint);
+    box.addEventListener('focusin', (e) => { if (e.target.name === 'amount') e.target.select(); });
+    box.addEventListener('click', (e) => {
+      const row = e.target.closest('.mrow'); if (!row) return;
+      const lv = e.target.closest('[data-live]'), tg = e.target.closest('[data-toggle]');
+      if (lv) { at(row, 'amount').value = eurIn(+lv.dataset.live); paint(); }
+      else if (tg) tg.setAttribute('aria-expanded', row.classList.toggle('open'));
+      else if (e.target.closest('[data-del]')) { row.remove(); paint(); }
+    });
+    $('#mAdd', f).addEventListener('click', () => {
+      box.insertAdjacentHTML('beforeend', rowHtml({ bank: '', type: 'Cuenta', state: Money.FREE, tin: 0, months: 12, amount: null }, true));
+      paint(); at(box.lastElementChild, 'bank').focus();
+    });
+    paint();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const date = f.date.value, rows = [];
+      const fail = (row, k, msg) => { row.classList.add('open'); at(row, k).focus(); toast(msg, true); };
+      if (!date) return toast('Indica la fecha.', true);
+      if (date > today()) return toast('La fecha no puede ser futura.', true);
+      for (const row of $$('.mrow', box)) {
+        const bank = at(row, 'bank').value.trim(), type = at(row, 'type').value.trim() || 'Cuenta', amount = amountOf(row), tin = tinOf(row), months = +(at(row, 'months').value.trim() || 12);
+        if (!bank && !amount) continue;
+        if (!bank) return fail(row, 'bank', 'Falta el nombre del banco.');
+        if (isNaN(amount)) return fail(row, 'amount', `No entiendo el dinero de ${bank}.`);
+        if (!(tin >= 0 && tin <= 100)) return fail(row, 'tin', `Revisa el interés de ${bank}: tiene que estar entre 0 y 100.`);
+        if (!(months >= 0 && months <= 600)) return fail(row, 'months', `Revisa los meses de ${bank}.`);
+        rows.push({ bank, type, state: at(row, 'state').value, tin, months, amount: Math.round(amount * 100) / 100 });
+      }
+      if (!rows.length) return toast('Añade al menos una cuenta.', true);
+      const all = S.data.money || (S.data.money = []), clash = all.find((s) => s.date === date && s !== snap);
+      if (clash) return toast(`Ya tienes un apunte del ${fd(date)}. Ábrelo y pulsa «Editar».`, true);
+      const row = { id: snap ? snap.id : uid(), date, rows };
+      if (snap) all[all.indexOf(snap)] = row; else all.push(row);
+      S.ui.moneyId = row.id;
+      closeModal(); commit(); toast('Guardado');
+    });
+    const del = $('#mDel', d);
+    if (del) del.addEventListener('click', async () => {
+      closeModal();
+      if (await confirmBox('Eliminar apunte', `<p>¿Eliminar el apunte del ${fd(snap.date)}, con ${snap.rows.length} ${snap.rows.length === 1 ? 'cuenta' : 'cuentas'}? No se puede deshacer.</p>`, 'Eliminar', true)) {
+        S.data.money = S.data.money.filter((s) => s.id !== snap.id); S.ui.moneyId = null; commit(); toast('Eliminado');
+      }
+    });
+  }
+
+  function openMoneyImport() {
+    const d = modal(`<header class="modal-head"><h2>Traer tu dinero de Excel</h2><button class="icon-btn" data-close>✕</button></header>
+      <p class="hint">En tu hoja, selecciona la tabla con sus títulos (Banco, Fecha, Tipo, Estado, TIN, Meses, Dinero), cópiala y pégala aquí. Si tienes un filtro puesto, quítalo antes: solo se copia lo que se ve.</p>
+      <textarea id="mPaste" rows="5" placeholder="Pega aquí" aria-label="Tabla copiada de Excel"></textarea>
+      <label class="field"><span>O elige un archivo CSV</span><input type="file" id="mFile" accept=".csv,.txt,text/csv"></label>
+      <div id="mResult"></div>`, { wide: true });
+    const show = (text) => {
+      const out = $('#mResult', d);
+      if (!text.trim()) { out.innerHTML = ''; return; }
+      const r = Money.parse(text), mine = S.data.money || [], same = r.snaps.filter((s) => mine.some((x) => x.date === s.date));
+      const errs = r.errors.length ? `<div class="alert warn"><span class="ico">!</span><div>${r.errors.slice(0, 5).map(esc).join('<br>')}${r.errors.length > 5 ? `<br>y ${r.errors.length - 5} más` : ''}</div></div>` : '';
+      out.innerHTML = `<div class="stack">${errs}${r.snaps.length ? `
+        <div class="table-wrap"><table class="gains-table"><thead><tr><th>Fecha</th><th class="num">Cuentas</th><th class="num">Total</th></tr></thead><tbody>${r.snaps.map((s) => `<tr><td>${fd(s.date)}${same.includes(s) ? ' <span class="pill warn">sustituye al que tienes</span>' : ''}</td><td class="num">${s.rows.length}</td><td class="num">${M(Money.summary(s).total)}</td></tr>`).join('')}</tbody></table></div>
+        <footer class="modal-foot"><span class="grow"></span><button class="btn primary" id="mDo">Guardar ${r.snaps.length} ${r.snaps.length === 1 ? 'apunte' : 'apuntes'}</button></footer>` : ''}</div>`;
+      const go = $('#mDo', d);
+      if (go) go.addEventListener('click', () => {
+        const dates = new Set(r.snaps.map((s) => s.date));
+        S.data.money = mine.filter((s) => !dates.has(s.date)).concat(r.snaps.map((s) => ({ id: uid(), ...s })));
+        S.ui.moneyId = null; closeModal(); commit(); toast(`${r.snaps.length} ${r.snaps.length === 1 ? 'apunte guardado' : 'apuntes guardados'}`);
+      });
+    };
+    $('#mPaste', d).addEventListener('input', (e) => show(e.target.value));
+    $('#mFile', d).addEventListener('change', async (e) => { const file = e.target.files[0]; if (file) show(await readText(file)); });
+  }
+
   async function updateFxRates() {
     const curs = [...new Set(S.data.assets.map((a) => a.currency).filter((c) => c && c !== 'EUR'))];
     try {
@@ -1940,6 +2150,7 @@
         <div class="kv"><span class="muted">Activos</span><b>${S.data.assets.length}</b></div>
         <div class="kv"><span class="muted">Operaciones</span><b>${S.data.ops.length}</b></div>
         ${S.result.props.length ? `<div class="kv"><span class="muted">Apuntes de cuentas de fondeo</span><b>${S.result.props.length}</b></div>` : ''}
+        ${(S.data.money || []).length ? `<div class="kv"><span class="muted">Apuntes de Money</span><b>${S.data.money.length}</b></div>` : ''}
         <div class="kv"><span class="muted">Guardado</span><b>${S.demo ? 'No (demo)' : ghReady() ? 'Cifrado aquí y online' : 'Cifrado en este navegador'}</b></div>
         <div class="btns" style="margin-top:12px"><button class="btn danger sm" id="wipeBtn" ${S.demo ? 'disabled' : ''}>Borrar todas las operaciones</button></div>
       </div>
@@ -2006,7 +2217,7 @@
     $('#autoLock').addEventListener('change', (e) => { st.autoLockMin = +e.target.value; commit(); resetIdle(); });
     $('#changePw').addEventListener('click', changePassword);
     $('#wipeBtn').addEventListener('click', async () => {
-      const ok = await confirmBox('Borrar todo', `<p>Se eliminarán <b>${S.data.ops.length} operaciones y ${S.data.assets.length} activos</b>${S.result.props.length ? `, y también <b>${S.result.props.length} apuntes de cuentas de fondeo</b>` : ''}. Descarga antes una copia si tienes dudas. No se puede deshacer.</p>`, 'Borrar todo', true);
+      const ok = await confirmBox('Borrar todo', `<p>Se eliminarán <b>${S.data.ops.length} operaciones y ${S.data.assets.length} activos</b>${S.result.props.length ? `, y también <b>${S.result.props.length} apuntes de cuentas de fondeo</b>` : ''}.${(S.data.money || []).length ? ' Lo que tienes en Money no se toca.' : ''} Descarga antes una copia si tienes dudas. No se puede deshacer.</p>`, 'Borrar todo', true);
       if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; S.data.settings.brokerOrder = []; commit(); toast('Datos borrados'); }
     });
   };

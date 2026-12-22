@@ -88,6 +88,45 @@
     });
   }
 
+  /** Columnas apiladas (dos partes por columna), con el total encima. La elegida va con fondo y etiqueta en negrita. */
+  function stack(container, data, opts) {
+    opts = opts || {};
+    container.innerHTML = '';
+    const W = container.clientWidth || 520, H = opts.height || 230;
+    const m = { t: 20, r: 4, b: 26, l: 46 };
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img', 'aria-label': opts.label || '' }, container);
+    const ticks = niceTicks(0, Math.max(1, ...data.map((d) => d.parts.reduce((s, v) => s + Math.max(0, v), 0))), 4), y1 = ticks[ticks.length - 1];
+    const y = (v) => m.t + (H - m.t - m.b) * (1 - v / y1);
+    for (const t of ticks) {
+      el('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), class: t === 0 ? 'axis' : 'grid' }, svg);
+      const tx = el('text', { x: m.l - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'tick' }, svg); tx.textContent = short(t);
+    }
+    const band = (W - m.l - m.r) / data.length, bw = Math.min(40, band * 0.62), GAP = 2;
+    const every = Math.max(1, Math.ceil(44 / band)); // no pisar las etiquetas
+    data.forEach((d, i) => {
+      const on = d.id === opts.selected, x0 = m.l + band * i, x = x0 + (band - bw) / 2;
+      if (on) el('rect', { x: x0 + 1, y: m.t - 16, width: band - 2, height: H - m.t + 14, rx: 8, class: 'band-on' }, svg);
+      const vals = d.parts.map((v) => Math.max(0, v)), lastOn = vals.reduce((k, v, j) => (v > 0 ? j : k), -1);
+      let base = 0;
+      vals.forEach((v, j) => {
+        if (!(v > 0)) return;
+        const bot = y(base) - (base > 0 ? GAP : 0), topY = Math.min(bot - 1, y(base + v)), r = j === lastOn ? Math.min(4, (bot - topY) / 2, bw / 2) : 0;
+        el('path', { d: `M${x},${bot} V${topY + r} Q${x},${topY} ${x + r},${topY} H${x + bw - r} Q${x + bw},${topY} ${x + bw},${topY + r} V${bot} Z`, class: 'part-' + (j + 1) }, svg);
+        base += v;
+      });
+      if ((data.length - 1 - i) % every === 0) {
+        const lab = el('text', { x: x0 + band / 2, y: H - 8, 'text-anchor': 'middle', class: 'tick' + (on ? ' on' : '') }, svg); lab.textContent = d.label;
+      }
+      if (on || band >= 58) {
+        const vl = el('text', { x: Math.min(W - 18, Math.max(m.l + 16, x0 + band / 2)), y: y(base) - 6, 'text-anchor': 'middle', class: 'val money' }, svg); vl.textContent = short(d.total);
+      }
+      const hit = el('rect', { x: x0, y: 0, width: band, height: H, fill: 'transparent', class: 'hit' }, svg);
+      hit.addEventListener('mousemove', (e) => showTip(opts.tip(d), e.clientX, e.clientY));
+      hit.addEventListener('mouseleave', hideTip);
+      if (opts.onClick) { hit.style.cursor = 'pointer'; hit.addEventListener('click', () => { hideTip(); opts.onClick(d); }); }
+    });
+  }
+
   /** Área escalonada para una serie temporal (capital invertido), con cruceta y tooltip. */
   function area(container, series, opts) {
     opts = opts || {};
@@ -146,5 +185,5 @@
 
   function fmtDate(d) { const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y}`; }
 
-  root.Charts = { bars, area, hideTip };
+  root.Charts = { bars, stack, area, hideTip };
 })(window);
