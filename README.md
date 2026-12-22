@@ -36,6 +36,10 @@ y entra en http://localhost:8000. Pulsa **«Probar con datos de ejemplo»** para
 El repositorio de la **app** puede ser público: solo contiene el código. **Tus datos nunca están ahí** (como mucho `acceso.json`, la llave cifrada que se explica abajo).
 (GitHub Pages en repos privados requiere plan de pago; por eso los datos van aparte, ver abajo.)
 
+## Instalarla en el móvil
+
+En iPhone, con Safari: Compartir → Añadir a pantalla de inicio. En Android, con Chrome: menú → Añadir a pantalla de inicio (o Instalar aplicación). Se abre a pantalla completa y, si ese dispositivo ya se ha abierto alguna vez con conexión, también sin internet, con los últimos datos y precios guardados. `sw.js` guarda solo los ficheros del programa y con conexión usa siempre la última versión; si añades un fichero nuevo a la web, apúntalo en su lista `FILES`.
+
 ## Dónde viven tus datos
 
 | Opción | Cómo | Para qué |

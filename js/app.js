@@ -2853,6 +2853,7 @@
     if (!window.crypto || !crypto.subtle) {
       $('#lock .lock-sub').innerHTML = '<b class="neg">Este navegador no permite cifrado aquí. Abre la app desde https:// (GitHub Pages) o localhost.</b>';
     }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}); // abrir sin internet
     bindLock(); bindOpForm(); bindAssetForm(); bindGlobal();
     S.access = await Vault.Access.load();
     showLock(lockMode());
