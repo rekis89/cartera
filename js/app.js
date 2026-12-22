@@ -1008,6 +1008,32 @@
     const list = evoPeriods(e), p = list.find((x) => x[0] === (S.ui.evo || '')) || list[list.length - 1];
     return { list, p, r: Evolution.period(e.days, p[2]) };
   }
+  /** «¿De dónde sale esta cifra?»: la resta que da lo ganado y, desde el principio, de qué está hecho. */
+  function evoWhy(p, r) {
+    const last = r.points[r.points.length - 1], start = p[2] ? r.points[0].value : 0, put = last.put - start;
+    const row = (label, v, o = {}) => `<div class="kv ${o.sum ? 'scope-sum' : ''}"><span>${label}</span><b class="${o.color ? cls(v) : ''}">${M(v, { signed: o.color || o.plus })}</b></div>`;
+    const word = (v, a, b) => (v < -0.005 ? b : a);
+    let more = '<p class="hint">Pulsa «Todo» para ver cuánto viene de ventas, de lo que aún tienes y de cada bróker.</p>';
+    if (!p[2]) {
+      const sc = brokerScope(), g = FIFO.gainParts(S.result, sc ? sc.ok : undefined), rest = r.gain - g.total, by = FIFO.gainBy(S.result, assetBroker);
+      const used = usedBrokers().filter((b) => !sc || !sc.off.includes(b)), some = (v) => Math.abs(v) >= 0.005;
+      more = `<h4>De qué está hecho</h4>
+        ${some(g.sales) ? row('Ventas ya hechas', g.sales, { color: 1 }) : ''}${some(g.div) ? row('Dividendos', g.div, { color: 1 }) : ''}
+        ${some(g.held) ? row(`Lo que ${word(g.held, 'ganas', 'pierdes')} hoy con lo que aún tienes`, g.held, { color: 1 }) : ''}
+        ${some(g.moved) ? row(`Lo que tus fondos ya habían ${word(g.moved, 'ganado', 'perdido')} al traspasarlos`, g.moved, { color: 1 }) : ''}
+        ${some(rest) ? row('Restos y comisiones sueltas', rest, { color: 1 }) : ''}
+        ${row(word(r.gain, 'Ganado', 'Perdido'), r.gain, { color: 1, sum: 1 })}
+        ${some(g.moved) ? '<p class="hint">Al traspasar, tu bróker empieza a contar de cero en el fondo nuevo. Por eso esa parte no sale en el «latente» de arriba.</p>' : ''}
+        ${used.length > 1 ? `<h4>Por bróker</h4>${used.map((b) => row(esc(b || 'Sin bróker'), by.get(b) || 0, { color: 1 })).join('')}` : ''}`;
+    }
+    return `<details id="evoWhy" ${S.ui.evoWhy ? 'open' : ''}><summary>¿De dónde sale esta cifra?</summary><div class="evo-why">
+      ${row('Lo que vale hoy', last.value)}
+      ${p[2] ? row(`Lo que valía al empezar, el ${fd(r.points[0].date)}`, -start) : ''}
+      ${row(put < -0.005 ? 'Lo que has sacado' : 'Lo que has puesto de tu bolsillo', -put, { plus: put < -0.005 })}
+      ${row(word(r.gain, 'Ganado', 'Perdido'), r.gain, { color: 1, sum: 1 })}
+      <p class="hint">Lo puesto son tus compras menos lo cobrado por ventas y dividendos, con las comisiones incluidas. Todo es antes de impuestos.</p>
+      ${more}</div></details>`;
+  }
   function evoCard() {
     const e = evolution();
     if (!e) return '';
@@ -1026,6 +1052,7 @@
           ${world ? `<div><dt>El fondo mundial</dt><dd class="${cls(r.worldRate)}">${per(r.worldRate)}</dd></div>
           <div><dt>Comparado con el fondo</dt><dd>${Math.abs(diff) < 1 ? 'Igual' : `${M(Math.abs(diff))} <span class="muted small">${diff > 0 ? 'más que con él' : 'menos que con él'}</span>`}</dd></div>` : ''}
         </dl></div>
+      ${evoWhy(p, r)}
       <div class="legend evo-legend"><span><i class="ln-1"></i>Tu cartera <b>${M(last.value)}</b></span><span><i class="ln-0"></i>${putName} <b>${M(last.put < -0.005 ? -last.put : last.put)}</b></span>${world ? `<span><i class="ln-2"></i>En el fondo mundial <b>${M(last.world)}</b></span>` : ''}</div>
       <div class="chart" id="chEvo"></div>
       ${world ? `<p class="hint">El fondo mundial es el ${name}: el mismo dinero, puesto y sacado los mismos días que tú. Los porcentajes tienen en cuenta cuándo entró y salió cada euro.</p>` : r.short ? '<p class="hint">Aquí no se compara con el fondo mundial: has sacado más dinero del que habría en él.</p>' : ''}
@@ -1048,6 +1075,7 @@
     Charts.lines(box, r.points, series, { label: 'Evolución del valor de la cartera',
       tip: (p, date) => `<b>${date}</b><div class="evo-tip">${row('ln-1', 'Tu cartera', p.value)}${row('ln-0', 'Puesto', p.put)}${world ? row('ln-2', 'Fondo mundial', p.world) : ''}</div>` });
     $$('#evoSeg button').forEach((b) => { b.onclick = () => { S.ui.evo = b.dataset.p; render(); }; });
+    $('#evoWhy').ontoggle = (ev) => { S.ui.evoWhy = ev.target.open; };
     $('#evoMonths').ontoggle = (ev) => { S.ui.evoOpen = ev.target.open; };
   }
 

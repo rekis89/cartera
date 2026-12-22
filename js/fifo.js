@@ -504,7 +504,23 @@
     return (p.cost + flat) * p.fxNow / (p.qty * (1 - pct));
   }
 
-  const api = { compute, gainBy, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
+  /**
+   * De qué está hecho lo ganado desde el principio, de todos los activos o de los que diga `only(assetId)`:
+   * sales (ventas), div (dividendos), held (lo que aún se tiene) y moved: lo que los fondos ya habían ganado al traspasarlos
+   * y sigue dentro (el bróker empieza de cero en el fondo nuevo). Suman total.
+   */
+  function gainParts(result, only) {
+    const ok = only || (() => true), sum = (list, f) => list.filter((x) => ok(x.assetId)).reduce((t, x) => t + f(x), 0);
+    const g = { sales: sum(result.sales, (s) => s.real), div: sum(result.dividends, (d) => d.net), moved: 0, total: gainBy(result, (id) => !!ok(id)).get(true) || 0 };
+    g.held = g.total - g.sales - g.div;
+    if (result.transfers.some((t) => ok(t.fromId) || ok(t.toId))) {
+      const shown = sum(result.positions, (p) => (p.unrealized === null ? 0 : p.unrealized + (p.asset.type === 'Fondo' ? 0 : p.lots.reduce((t, l) => t + num(l.washAdj), 0))));
+      g.moved = g.held - shown; g.held = shown;
+    }
+    return g;
+  }
+
+  const api = { compute, gainBy, gainParts, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FIFO = api;
 })(typeof window !== 'undefined' ? window : globalThis);

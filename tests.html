@@ -311,6 +311,8 @@
     for (const washRule of [true, false]) {
       const r = FIFO.compute(st, { washRule }), by = FIFO.gainBy(r, (id) => (A(id) ? 'uno' : 'dos')), value = (ok) => r.positions.filter((p) => ok(p.assetId)).reduce((s, p) => s + p.value, 0);
       eq(by.get('uno'), 5 * 8 + 10 * 9 - 101 - 42.5 + (56 + 2 * 30 - 100)); eq(by.get('dos'), 11.9 + 4 * 12 - 56);
+      for (const ok of [undefined, A, G]) { const g = FIFO.gainParts(r, ok); eq(g.sales + g.div + g.held + g.moved, g.total); eq(g.total, ok === A ? by.get('uno') : ok === G ? by.get('dos') : by.get('uno') + by.get('dos')); }
+      const g = FIFO.gainParts(r); eq(g.sales, (40 - 50.5) + 11.9 - 10, 'ventas'); eq(g.held, (90 - 50.5 - 42.5) + (2 * 30 - 50) + (4 * 12 - 56 * 4 / 5), 'lo que queda'); eq(g.moved, (56 - 50) * 4 / 5, 'traspasado');
       const px = { A: dias.map(() => 9), F: dias.map(() => 28), G: dias.map(() => 11.5) };
       const run = (only) => Evolution.period(Evolution.build({ assets: st.assets, ops: st.ops, only, today: '2026-01-11', value: value(only), priceNow: (a) => a.price, codeOf: (a) => a.id, hist: { indice: 'W', dias, series: { ...px, W: dias.map(() => 1) } } }).days).gain;
       eq(run(A), by.get('uno')); eq(run(G), by.get('dos')); eq(run(() => true), by.get('uno') + by.get('dos'));

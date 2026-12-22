@@ -87,6 +87,7 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 Resumen dibuja lo que valía la cartera cada día, lo que habías puesto (compras menos ventas y dividendos) y lo que tendrías con el mismo dinero, los mismos días, en un fondo mundial. Se pliega pulsando el título y se recuerda (`settings.evoFolded`).
 
 - Los cierres los guarda la misma tarea de precios, con `precios/historial.py`, en `historial.json` de la rama `precios` del repositorio privado. En su cabecera se elige desde qué día (`DESDE`) y el fondo con el que se compara (`INDICE`).
+- «¿De dónde sale esta cifra?» enseña la resta (lo que vale menos lo puesto) y, en «Todo», cuánto viene de ventas, dividendos, lo que aún tienes, lo ganado antes de cada traspaso y cada bróker (`FIFO.gainParts`).
 - Los días sin cierre guardado se estiman con los precios de tus operaciones, y la tarjeta dice cuáles son.
 - La rentabilidad es la ponderada por dinero (TIR): cuenta cuándo entró y salió cada euro. Va al año si el periodo dura un año o más. No incluye cuentas de fondeo ni el dinero de Money.
 
