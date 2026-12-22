@@ -82,6 +82,10 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 
 En Posiciones, «Vender a 0 €» es el precio al que tendrías que vender toda la posición para no ganar ni perder. Cuenta las comisiones de compra ya pagadas y la de venta, que se deduce de tus últimas ventas (fija en acciones y ETF, porcentaje en cripto, ninguna en fondos). Puedes escribir otra en la ficha del activo: `1` (euros por venta) o `0,1%`.
 
+## Fondos: los números del bróker y los de Hacienda
+
+En los activos de tipo «Fondo», lo invertido, el coste medio y la ganancia latente se calculan como los suelen enseñar los brókeres: coste medio, y cada traspaso como una compra nueva por su valor de ese día. Para Hacienda un traspaso conserva el coste y las fechas originales y se vende por FIFO: eso se ve al abrir el fondo («Para Hacienda es distinto») y es lo que usan Fiscalidad, el informe y «Simular venta». Para que cuadre, apunta siempre el valor en euros del traspaso.
+
 ## Lo ganado por año
 
 En Resumen y en Posiciones, los botones de año muestran lo ganado o perdido con las ventas hechas ese año y los dividendos cobrados, con las comisiones descontadas. Posiciones añade el detalle por activo. Es el dinero real; lo que cuenta para Hacienda, con la regla de los dos meses, está en Fiscalidad, que también tiene un botón «Todo» con cada año y el total.

@@ -969,7 +969,7 @@
     <div class="kpis">
       <div class="kpi hero"><div class="lbl">Valor de la cartera</div><div class="val">${M(t.value)}</div>
         <div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)} latente</div></div>
-      <div class="kpi"><div class="lbl">Capital invertido (coste FIFO)</div><div class="val">${M(t.cost)}</div>
+      <div class="kpi"><div class="lbl">Capital invertido</div><div class="val">${M(t.cost)}</div>
         <div class="delta muted">${t.open.length} posiciones abiertas</div></div>
       <div class="kpi"><div class="lbl">Impuesto estimado ${y}</div><div class="val">${M(Math.max(0, ty.total || 0))}</div>
         <div class="delta muted">${ty.prop ? `Inversiones ${M(ty.result)} · fondeo ${M(ty.prop.result)}` : `Base del ahorro ${M(ty.base || 0)}`}</div></div>
@@ -1082,7 +1082,7 @@
     return `
     <div class="kpis">
       <div class="kpi hero"><div class="lbl">Valor de mercado</div><div class="val">${M(t.value)}</div><div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)}</div></div>
-      <div class="kpi"><div class="lbl">Coste FIFO</div><div class="val">${M(t.cost)}</div><div class="delta muted">${t.open.length} posiciones</div></div>
+      <div class="kpi"><div class="lbl">Invertido</div><div class="val">${M(t.cost)}</div><div class="delta muted">${t.open.length} posiciones</div></div>
       ${gainsKpi(all)}
     </div>
     <div class="card">
@@ -1144,13 +1144,17 @@
         <button class="icon-btn" data-close>✕</button></header>
       <div class="kpis" style="margin:0">
         <div class="kpi"><div class="lbl">Cantidad</div><div class="val">${qf(p ? p.qty : 0)}</div></div>
-        <div class="kpi"><div class="lbl">Coste medio FIFO</div><div class="val">${M(p ? p.avgCost : 0)}</div></div>
+        <div class="kpi"><div class="lbl">Coste medio${p && p.asset.type === 'Fondo' ? '' : ' FIFO'}</div><div class="val">${M(p ? p.avgCost : 0)}</div></div>
         <div class="kpi"><div class="lbl">Latente</div><div class="val ${cls(p && p.unrealized)}">${p && p.unrealized !== null ? M(p.unrealized, { signed: 1 }) : '—'}</div>${p && p.unrealized !== null && p.cost ? `<div class="delta">${rate(p.unrealized, p.cost, 'b')}</div>` : ''}</div>
         <div class="kpi"><div class="lbl won-head"><span>Realizado</span>${soldYears.length ? `<select id="wonYear" aria-label="Año de lo realizado"><option value="">Total</option>${soldYears.map((y) => `<option>${y}</option>`).join('')}</select>` : ''}</div><div id="wonBox">${wonHtml(0)}</div></div>
       </div>
       ${zero ? `<div class="preview"><div class="tax-line"><span>Precio de venta para ganar 0 €</span><b>${zero.text}</b></div>
         ${zero.gap !== null ? `<div class="tax-line"><span>Desde el precio actual (${cur(priceOf(a).price, a.currency)})</span><b class="${zero.gap > 0 ? 'neg' : 'pos'}">${zero.gap > 0 ? 'falta subir' : 'puede bajar'} ${pct(Math.abs(zero.gap)).replace('+', '')}</b></div>` : ''}
         <div class="small faint" style="margin-top:6px">${esc(zero.title)} Puedes cambiar la comisión de venta en «Editar activo».</div></div>` : ''}
+      ${p && p.open && p.asset.type === 'Fondo' && Math.abs(p.fiscal.cost - p.cost) > 0.005 ? `<div class="preview"><b>Para Hacienda es distinto</b>
+        <div class="tax-line"><span>Lo que te costó</span><b>${M(p.fiscal.cost)}</b></div>
+        ${p.fiscal.unrealized !== null ? `<div class="tax-line"><span>Lo que ganas o pierdes</span><b class="${cls(p.fiscal.unrealized)}">${M(p.fiscal.unrealized, { signed: 1 })}</b></div>` : ''}
+        <div class="small faint" style="margin-top:6px">Arriba ves los números de tu bróker: coste medio, y cada traspaso como una compra nueva. Hacienda conserva el precio de tus primeras compras, porque al traspasar no pagaste impuestos: los pagas cuando vendas. Fiscalidad y «Simular venta» usan estos datos.</div></div>` : ''}
       <div class="row gap" style="flex-wrap:wrap">
         <button class="btn primary sm" data-act="add-op" data-asset="${a.id}" data-type="buy">Comprar</button>
         <button class="btn ghost sm" data-act="add-op" data-asset="${a.id}" data-type="sell">Vender</button>
@@ -1160,7 +1164,7 @@
         <span class="grow"></span>
         <button class="btn ghost sm" data-act="edit-asset" data-asset="${a.id}">Editar activo</button>
       </div>
-      <div><h3 style="margin:6px 0 8px;font-size:14px">Lotes vivos (orden FIFO: se venden primero los de arriba)</h3>
+      <div><h3 style="margin:6px 0 8px;font-size:14px">Lotes vivos${p && p.asset.type === 'Fondo' ? ', con el coste para Hacienda' : ''} (orden FIFO: se venden primero los de arriba)</h3>
       ${lots.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha compra</th><th class="num">Cantidad</th><th class="num">Coste unitario</th><th class="num">Coste total</th><th class="num">Ajuste regla 2 meses</th></tr></thead><tbody>
         ${lots.map((l) => `<tr><td>${fd(l.date)}${l.via ? ' <span class="pill transfer" title="Llegó por traspaso: conserva la fecha y el coste originales">traspaso</span>' : ''}</td><td class="num">${qf(l.qty)}</td><td class="num">${M(l.unit)}</td><td class="num">${M(l.cost)}</td><td class="num">${l.washAdj > 0.005 ? M(l.washAdj) : '—'}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Sin acciones en cartera.</p>'}</div>
@@ -1753,19 +1757,19 @@
     const curs = [...new Set(S.data.assets.map((a) => a.currency).filter((c) => c && c !== 'EUR'))];
     const fx = S.data.settings.fxRates;
     // Lo ganado o perdido con ventas y dividendos en el año elegido (el mismo año que en Resumen y Posiciones)
-    const boughtIn = S.result.positions.filter((p) => p.open).flatMap((p) => p.lots.map((l) => +l.date.slice(0, 4))); // también los años en que solo se compró
+    const boughtIn = S.result.positions.filter((p) => p.open).flatMap((p) => p.entries.map((l) => +l.date.slice(0, 4))); // también los años en que solo se compró
     const years = [...new Set([...gainYears(), ...(boughtIn.length ? [thisYear(), ...boughtIn] : [])])].sort((a, b) => b - a);
     const y = years.length ? gainYear(years) : '', won = gains(y);
     const wonLabel = (v) => `${v < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}`;
     const wonText = (v, sold, cost) => `<span class="${cls(v)}">${M(v, { signed: 1 })} ${rate(sold, cost, 'span')}</span>`;
     // Lo que aún se tiene de lo comprado en el año elegido (o todo). La suma de los años da el total.
     const held = (p) => {
-      const lots = p && p.open ? p.lots.filter((l) => !y || l.date.slice(0, 4) === y) : [];
+      const lots = p && p.open ? p.entries.filter((l) => !y || l.date.slice(0, 4) === y) : [];
       const cost = lots.reduce((t, l) => t + l.cost, 0), part = lots.reduce((t, l) => t + l.qty, 0) / (p ? p.qty || 1 : 1);
       const priced = !!p && p.value !== null, value = priced ? p.value * part : cost;
       return { n: lots.length ? 1 : 0, value, unreal: priced ? value - cost : 0, cost: priced ? cost : 0, priced };
     };
-    const HELD_TIP = 'Lo que aún tienes de lo que compraste ese año, a precio de hoy. En los fondos traspasados cuenta la fecha de la compra original.';
+    const HELD_TIP = 'Lo que aún tienes de lo que compraste ese año, a precio de hoy. En los fondos, un traspaso cuenta como una compra del día en que entró, igual que en tu bróker.';
     const heldRow = (p) => {
       if (!p || !p.open || p.unrealized === null) return '';
       const h = held(p);

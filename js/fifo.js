@@ -45,6 +45,10 @@
    *  - adjust: ajuste de cantidad sin venta (comisiones de red, restos). qty negativo retira unidades
    *    por FIFO manteniendo el coste en el resto; positivo añade unidades con coste `amount` (€).
    *
+   * En los fondos, `cost`, `avgCost` y `unrealized` de cada posición van como los enseña el bróker: coste medio,
+   * y un traspaso entra como una compra a su valor de ese día. Lo de Hacienda (FIFO, con el coste original) está en
+   * `fiscal` y en `lots`, y es lo único que usan las ventas y los impuestos.
+   *
    * opts.washRule (por defecto true): regla de los dos meses (art. 33.5.f LIRPF), solo valores cotizados.
    */
   function compute(state, opts) {
@@ -69,7 +73,7 @@
         const asset = assets.get(assetId) || { id: assetId, ticker: '?', name: 'Activo desconocido' };
         const buys = sorted.filter((o) => o.assetId === assetId && o.type === 'buy');
         st.set(assetId, {
-          asset, lots: [], pendingAdj: new Map(), washCap: new Map(buys.map((b) => [b.id, num(b.qty) - num(b.feeQty)])),
+          asset, fund: asset.type === 'Fondo', book: [], lots: [], pendingAdj: new Map(), washCap: new Map(buys.map((b) => [b.id, num(b.qty) - num(b.feeQty)])),
           processed: new Set(), buys, events: [],
           acc: { fees: 0, taxes: 0, realized: 0, deferred: 0, divGross: 0, divNet: 0, bought: 0, sold: 0 },
         });
@@ -103,6 +107,15 @@
       s.lots.splice(i, 0, lot);
     }
 
+    /** Cuenta del bróker (solo fondos): al salir participaciones, todas las compras bajan en proporción (coste medio). */
+    const bookIn = (s, date, qty, cost) => { if (s.fund) s.book.push({ date, qty, cost }); };
+    function bookOut(s, qty) {
+      const held = s.book.reduce((t, l) => t + l.qty, 0), f = held > EPS ? Math.min(1, qty / held) : 0;
+      let out = 0;
+      for (const l of s.book) { out += l.cost * f; l.cost -= l.cost * f; l.qty -= l.qty * f; }
+      return out;
+    }
+
     for (const ev of events) {
       const op = ev.op;
       const s = S(ev.assetId);
@@ -116,6 +129,7 @@
         const cost = gross + fee + tax + adj;
         const qty = num(op.qty) - num(op.feeQty);
         insertLot(s, { opId: op.id, date: op.date, qty, cost, washAdj: adj });
+        bookIn(s, op.date, qty, cost - adj);
         s.acc.fees += fee; s.acc.taxes += tax; s.acc.bought += gross + fee + tax;
         costEvents.push({ date: op.date, seq: ev.seq, delta: cost });
       } else if (ev.kind === 'sell') {
@@ -163,7 +177,8 @@
 
         s.acc.fees += fee; s.acc.taxes += tax; s.acc.sold += proceeds;
         s.acc.realized += gain + deferred; s.acc.deferred += deferred;
-        costEvents.push({ date: op.date, seq: ev.seq, delta: -costBasis });
+        const booked = bookOut(s, soldQty);
+        costEvents.push({ date: op.date, seq: ev.seq, delta: -(s.fund ? booked : costBasis) });
         sales.push({
           opId: op.id, assetId: ev.assetId, ticker: asset.ticker, name: asset.name, isin: asset.isin || '',
           assetType: asset.type || 'Acción', date: op.date, year: +op.date.slice(0, 4), qty: soldQty,
@@ -180,6 +195,7 @@
             text: `Traspaso de ${fmtQ(op.qty)} participaciones de ${asset.ticker} el ${op.date} pero solo había ${fmtQ(num(op.qty) - missing)}.` });
         }
         carry.set(op.id, parts);
+        parts.booked = bookOut(s, num(op.qty) - missing);
         s.acc.fees += fee;
         const cost = parts.reduce((t, p) => t + p.cost, 0);
         const to = assets.get(op.toAssetId) || {};
@@ -197,17 +213,23 @@
         const inQty = num(op.qtyIn) || outQty;
         const f = outQty > EPS ? inQty / outQty : 0;
         for (const p of parts) insertLot(s, { opId: p.opId, date: p.date, qty: p.qty * f, cost: p.cost, washAdj: p.washAdj, via: op.id });
+        const entered = num(op.amount) || parts.booked; // sin valor apuntado, conserva el coste que traía
+        bookIn(s, ev.date, inQty, entered);
+        if (s.fund) costEvents.push({ date: ev.date, seq: ev.seq, delta: entered - parts.booked });
       } else if (ev.kind === 'adjust') {
         const q = num(op.qty);
         if (q < 0) {
           const { parts, missing } = takeFifo(s, -q);
           const lost = parts.reduce((t, p) => t + p.cost, 0);
+          const had = s.book.reduce((t, l) => t + l.qty, 0);
+          if (had > EPS) for (const l of s.book) l.qty *= Math.max(0, 1 + q / had);
           const rest = s.lots.reduce((t, l) => t + l.qty, 0);
           if (rest > EPS) for (const l of s.lots) l.cost += lost * (l.qty / rest); // el coste no se pierde
           else if (lost > 0.005) costEvents.push({ date: op.date, seq: ev.seq, delta: -lost });
           if (missing > 1e-6) warnings.push({ type: 'oversell', opId: op.id, assetId: ev.assetId, date: op.date, text: `Ajuste de ${fmtQ(q)} ${asset.ticker} el ${op.date} mayor que lo que había en cartera.` });
         } else if (q > 0) {
           insertLot(s, { opId: op.id, date: op.date, qty: q, cost: num(op.amount), washAdj: 0 });
+          bookIn(s, op.date, q, num(op.amount));
           if (num(op.amount)) costEvents.push({ date: op.date, seq: ev.seq, delta: num(op.amount) });
         }
       } else if (ev.kind === 'dividend') {
@@ -225,6 +247,7 @@
         const r = num(op.ratio);
         if (r > 0) {
           for (const l of s.lots) l.qty *= r;
+          for (const l of s.book) l.qty *= r;
           for (const b of s.buys) if (s.processed.has(b.id)) s.washCap.set(b.id, (s.washCap.get(b.id) || 0) * r);
         }
       }
@@ -236,7 +259,8 @@
       if (!s.events.length) continue;
       const asset = s.asset;
       const qty = s.lots.reduce((t, l) => t + l.qty, 0);
-      const cost = s.lots.reduce((t, l) => t + l.cost, 0);
+      const taxCost = s.lots.reduce((t, l) => t + l.cost, 0);
+      const cost = s.fund ? s.book.reduce((t, l) => t + l.cost, 0) : taxCost;
       const open = qty > (asset.type === 'Cripto' ? 1e-9 : 1e-6); // restos de redondeo = cerrada
       const price = num(opts.priceOf ? opts.priceOf(asset).price : asset.price);
       const fxNow = asset.currency && asset.currency !== 'EUR'
@@ -248,6 +272,8 @@
         assetId, asset, qty: open ? qty : 0, cost: open ? cost : 0,
         avgCost: open ? cost / qty : 0,
         lots: s.lots.filter((l) => l.qty > EPS).map((l) => ({ ...l, unit: l.cost / l.qty })),
+        entries: (s.fund ? s.book : s.lots).filter((l) => l.qty > EPS).map((l) => ({ date: l.date, qty: l.qty, cost: l.cost })), // suman `cost`
+        fiscal: { cost: open ? taxCost : 0, unrealized: open && hasPrice ? value - taxCost : null },
         value: open ? value : 0, fxNow,
         unrealized: open && hasPrice ? value - cost : null,
         ...s.acc,

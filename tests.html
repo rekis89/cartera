@@ -168,7 +168,7 @@
     eq(r.sales[0].cost, 160); eq(r.sales[0].gain, 80);
     if (r.sales[0].matches[0].buyDate !== '2025-01-10') throw new Error('debe heredar la fecha original');
     const p1 = r.positions.find((p) => p.assetId === 'f1');
-    eq(p1.qty, 5); eq(p1.cost, 60);
+    eq(p1.qty, 5); eq(p1.fiscal.cost, 60); eq(p1.cost, 55, 'coste medio, como el bróker');
   });
   t('Cripto: comisión en especie y sin regla de 2 meses', () => {
     const C = { id: 'c', ticker: 'BTC', type: 'Cripto', currency: 'EUR' };
@@ -246,6 +246,17 @@
     eq(rep[2026].base, 0); eq(rep[2026].total, 470); // la pérdida de cripto no los tapa
     // 2027: 60000 − 2000 (tope) = 58000 → 2365,5 + 1860 + 4500 + 8436 − 1054,5 del mínimo personal
     eq(rep[2027].prop.hard, 2000); eq(rep[2027].prop.tax, 16107); eq(rep[2028].prop.net, -1000); eq(rep[2028].prop.tax, -300);
+  });
+
+  t('Fondos: la posición va como en el bróker (coste medio, traspaso a valor del día) y Hacienda sigue en FIFO', () => {
+    const f = (id) => ({ id, ticker: id, type: 'Fondo', currency: 'EUR', price: 20 });
+    const r = FIFO.compute({ assets: [f('A'), f('B')], ops: [buy('A', '2025-01-10', 10, 10), buy('A', '2025-06-10', 10, 14), buy('B', '2025-07-01', 5, 18),
+      { id: 'tr', type: 'transfer', assetId: 'A', toAssetId: 'B', date: '2026-02-01', dateIn: '2026-02-05', qty: 5, qtyIn: 5, amount: 90 }, sell('B', '2026-06-01', 2, 20)] });
+    const A = r.positions.find((p) => p.assetId === 'A'), B = r.positions.find((p) => p.assetId === 'B');
+    eq(A.cost, 180); eq(A.avgCost, 12); eq(A.unrealized, 120); eq(A.fiscal.cost, 190); // sale el lote de 10 € para Hacienda, el medio de 12 € para el bróker
+    eq(B.cost, 144); eq(B.avgCost, 18); eq(B.fiscal.cost, 120); // bróker: (90 + 90) · 8/10 ; Hacienda: vende primero 2 de los que costaron 10 €
+    eq(r.sales[0].cost, 20); eq(r.sales[0].gain, 20);
+    eq(A.entries.concat(B.entries).reduce((t, l) => t + l.cost, 0), 324); eq(r.invested[r.invested.length - 1].value, 324);
   });
 
   t('CSV: números en formato español e inglés', () => {
