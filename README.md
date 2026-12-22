@@ -84,7 +84,7 @@ En Posiciones, «Vender a 0 €» es el precio al que tendrías que vender toda 
 
 ## Lo ganado por año
 
-En Resumen y en Posiciones, los botones de año muestran lo ganado o perdido con las ventas hechas ese año y los dividendos cobrados, con las comisiones descontadas. Posiciones añade el detalle por activo. Es el dinero real; lo que cuenta para Hacienda, con la regla de los dos meses, está en Fiscalidad.
+En Resumen y en Posiciones, los botones de año muestran lo ganado o perdido con las ventas hechas ese año y los dividendos cobrados, con las comisiones descontadas. Posiciones añade el detalle por activo. Es el dinero real; lo que cuenta para Hacienda, con la regla de los dos meses, está en Fiscalidad, que también tiene un botón «Todo» con cada año y el total.
 
 ## Seguridad
 

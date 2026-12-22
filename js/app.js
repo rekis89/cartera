@@ -1171,10 +1171,61 @@
   };
 
   /* ===================== VISTA: FISCALIDAD ===================== */
+  const TAX_GROUP = (t) => (t === 'Cripto' ? 'Monedas virtuales' : t === 'Fondo' ? 'Fondos de inversión' : 'Acciones, ETF y ETC');
+  const taxToolbar = (years, y) => `<div class="toolbar">
+      <div class="seg" id="yearSeg">${['all', ...years].map((k) => `<button data-year="${k}" class="${k === y ? 'on' : ''}" aria-pressed="${k === y}">${k === 'all' ? 'Todo' : k}</button>`).join('')}</div>
+      <span class="grow"></span>
+      <button class="btn ghost sm" id="taxCsv">Exportar CSV ${y === 'all' ? 'de todo' : y}</button>
+      <button class="btn ghost sm" onclick="window.print()">Imprimir</button>
+    </div>`;
+  /** Suma de todos los años. La cuota es la suma de cada declaración, no la de un único año con todo junto. */
+  function taxTotal() {
+    const all = Object.values(S.tax).sort((a, b) => a.year - b.year);
+    const t = { pending: all.length ? all[all.length - 1].pending : [] };
+    for (const k of ['salesCount', 'divCount', 'gains', 'losses', 'netGains', 'divGross', 'divFees', 'whES', 'ddi', 'compCurrent', 'compPrev', 'base', 'cuota', 'result']) t[k] = all.reduce((s, r) => s + r[k], 0);
+    return t;
+  }
+  function viewFiscalAll(years) {
+    const t = taxTotal(), rows = years.slice().reverse().map((y) => S.tax[y]);
+    const pend = t.pending.reduce((s, p) => s + p.amount, 0);
+    const groups = {};
+    S.result.sales.forEach((s) => { const k = TAX_GROUP(s.assetType), g = groups[k] || (groups[k] = {}); g[s.year] = (g[s.year] || 0) + s.computable; });
+    const comp = (r) => r.compCurrent + r.compPrev, ded = (r) => r.whES + r.ddi;
+    const cols = [
+      ['Ventas', (r) => r.salesCount], ['Ganancias', (r) => M(r.gains), (r) => cls(r.gains)], ['Pérdidas', (r) => M(r.losses), (r) => cls(r.losses)],
+      ['Saldo', (r) => `<b>${M(r.netGains, { signed: 1 })}</b>`, (r) => cls(r.netGains)],
+      t.divCount && ['Dividendos', (r) => M(r.divGross)],
+      comp(t) > 0.005 && ['Pérdidas aplicadas', (r) => (comp(r) ? M(-comp(r)) : '—')],
+      ['Base del ahorro', (r) => M(r.base)], ['Cuota', (r) => M(r.cuota)],
+      ded(t) > 0.005 && ['Retenciones y deducción', (r) => (ded(r) ? M(-ded(r)) : '—')],
+      ['Renta', (r) => `<b>${M(r.result)}</b>`],
+    ].filter(Boolean);
+    const cells = (r, tag) => cols.map(([, f, c]) => `<${tag} class="num ${c ? c(r) : ''}">${f(r)}</${tag}>`).join('');
+    const gs = Object.entries(groups);
+    return `${taxToolbar(years, 'all')}
+    <div class="kpis">
+      <div class="kpi hero"><div class="lbl">Saldo de todos los años</div><div class="val ${cls(t.netGains)}">${M(t.netGains, { signed: 1 })}</div><div class="delta muted">ganancias menos pérdidas, para Hacienda</div></div>
+      <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(t.gains)}</div><div class="delta muted">${t.salesCount} ventas en total</div></div>
+      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(t.losses)}</div><div class="delta muted">${pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar'}</div></div>
+      ${t.divCount ? `<div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(t.divGross)}</div><div class="delta muted">${t.divCount} cobros</div></div>` : ''}
+      <div class="kpi"><div class="lbl">Renta estimada, suma de años</div><div class="val">${M(t.result)}</div><div class="delta muted">${t.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
+    </div>
+    <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Año por año<span class="sub">Haz clic en un año para ver su detalle</span></h3></div>
+      <div class="table-wrap"><table class="gains-table"><thead><tr><th>Año</th>${cols.map(([h]) => `<th class="num">${h}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r) => `<tr class="click" data-year-row="${r.year}"><td><b>${r.year}</b>${r.year === thisYear() ? ' <span class="pill">en curso</span>' : ''}</td>${cells(r, 'td')}</tr>`).join('')}</tbody>
+        <tfoot><tr><th>Total</th>${cells(t, 'th')}</tr></tfoot></table></div>
+      ${pend > 0.005 ? `<div class="alert info" style="margin-top:12px"><span class="ico">i</span><div>Pérdidas que aún puedes compensar: ${t.pending.map((p) => `${M(p.amount)} de ${p.year} (hasta ${p.expires})`).join(', ')}.</div></div>` : ''}
+      <p class="disclaimer">Cada año se declara por separado: la renta total es la suma de cada año, no un cálculo con todo junto. Estimación orientativa de la parte del ahorro.</p>
+    </div>
+    ${gs.length ? `<div class="card"><div class="card-head"><h3>Saldo por tipo de inversión</h3></div>
+      <div class="table-wrap"><table class="gains-table"><thead><tr><th>Tipo</th>${rows.map((r) => `<th class="num">${r.year}</th>`).join('')}<th class="num">Total</th></tr></thead>
+        <tbody>${gs.map(([k, g]) => { const v = Object.values(g).reduce((a, b) => a + b, 0); return `<tr><td>${k}</td>${rows.map((r) => (g[r.year] === undefined ? '<td class="num faint">—</td>' : `<td class="num ${cls(g[r.year])}">${M(g[r.year], { signed: 1 })}</td>`)).join('')}<td class="num ${cls(v)}"><b>${M(v, { signed: 1 })}</b></td></tr>`; }).join('')}</tbody></table></div></div>` : ''}`;
+  }
+
   function viewFiscal() {
     const years = Object.keys(S.tax).map(Number).filter((y) => S.tax[y].salesCount || S.tax[y].divCount || y === thisYear()).sort((a, b) => b - a);
-    const TYPE_GROUP = (t) => (t === 'Cripto' ? 'Monedas virtuales' : t === 'Fondo' ? 'Fondos de inversión' : 'Acciones, ETF y ETC');
     if (!years.length) return emptyState_html('Sin datos fiscales', 'Cuando registres ventas o dividendos verás aquí lo que declarar.');
+    if (S.ui.taxYear === 'all') return viewFiscalAll(years);
     if (!S.ui.taxYear || !S.tax[S.ui.taxYear]) S.ui.taxYear = years.includes(thisYear()) && (S.tax[thisYear()].salesCount || S.tax[thisYear()].divCount) ? thisYear() : years.find((y) => S.tax[y].salesCount || S.tax[y].divCount) || years[0];
     const y = S.ui.taxYear;
     const r = S.tax[y];
@@ -1182,7 +1233,7 @@
     const divs = S.result.dividends.filter((d) => d.year === y);
     const transfers = (S.result.transfers || []).filter((t) => +t.date.slice(0, 4) === y);
     const groups = {};
-    sales.forEach((s) => { const k = TYPE_GROUP(s.assetType); groups[k] = (groups[k] || 0) + s.computable; });
+    sales.forEach((s) => { const k = TAX_GROUP(s.assetType); groups[k] = (groups[k] || 0) + s.computable; });
     const br = r.brackets.map(([lim, rate], i, arr) => {
       const from = i ? arr[i - 1][0] : 0;
       return `${(rate * 100).toFixed(0)} % ${lim === Infinity ? `desde ${from.toLocaleString('es-ES', { useGrouping: 'always' })} €` : `hasta ${lim.toLocaleString('es-ES', { useGrouping: 'always' })} €`}`;
@@ -1201,12 +1252,7 @@
     }).join('');
     const pendingTotal = r.pending.reduce((s, p) => s + p.amount, 0);
     return `
-    <div class="toolbar">
-      <div class="seg" id="yearSeg">${years.map((yy) => `<button data-year="${yy}" class="${yy === y ? 'on' : ''}">${yy}</button>`).join('')}</div>
-      <span class="grow"></span>
-      <button class="btn ghost sm" id="taxCsv">Exportar CSV ${y}</button>
-      <button class="btn ghost sm" onclick="window.print()">Imprimir</button>
-    </div>
+    ${taxToolbar(years, y)}
     <div class="kpis">
       <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(r.gains)}</div><div class="delta muted">${sales.filter((s) => s.computable > 0).length} ventas</div></div>
       <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(r.losses)}</div><div class="delta muted">${r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas'}</div></div>
@@ -1248,10 +1294,12 @@
     </div>`;
   }
   afterRender.fiscal = () => {
-    $$('#yearSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.taxYear = +b.dataset.year; render(); }));
+    $$('#yearSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.taxYear = b.dataset.year === 'all' ? 'all' : +b.dataset.year; render(); }));
+    $$('[data-year-row]').forEach((tr) => tr.addEventListener('click', () => { S.ui.taxYear = +tr.dataset.yearRow; render(); window.scrollTo(0, 0); }));
     const csv = $('#taxCsv');
     if (csv) csv.addEventListener('click', () => {
       const y = S.ui.taxYear;
+      if (y === 'all') { download('fiscal-todos.csv', CSV.exportTax('de todos los años', S.result.sales, S.result.dividends, taxTotal()), 'text/csv;charset=utf-8'); return; }
       download(`fiscal-${y}.csv`, CSV.exportTax(y, S.result.sales.filter((s) => s.year === y), S.result.dividends.filter((d) => d.year === y), S.tax[y]), 'text/csv;charset=utf-8');
     });
     $$('[data-expand]').forEach((tr) => tr.addEventListener('click', () => {
