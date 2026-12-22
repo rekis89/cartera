@@ -132,10 +132,10 @@
   const assetColor = (a) => PALETTE[Math.max(0, S.data.assets.indexOf(a)) % PALETTE.length];
   const badge = (a) => `<span class="tk-badge" style="background:${assetColor(a)}">${esc((a.ticker || '?').slice(0, 4))}</span>`;
 
-  /** Precio vigente: el más reciente entre el escrito a mano y el automático de Yahoo Finance. */
+  /** Precio vigente: siempre el leído de Yahoo o de la gestora; el escrito a mano solo si no hay ninguno leído. */
   function priceOf(a) {
     const q = a.yahoo && S.quotes && S.quotes.precios[a.yahoo];
-    if (q && q.p > 0 && q.m === a.currency && (!a.price || !a.priceDate || q.f > a.priceDate)) return { price: q.p, date: q.f, at: q.t, from: q.o, auto: true };
+    if (q && q.p > 0 && q.m === a.currency) return { price: q.p, date: q.f, at: q.t, from: q.o, auto: true };
     return { price: a.price, date: a.price ? a.priceDate : null, auto: false };
   }
   const hhmm = (d) => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
@@ -405,10 +405,8 @@
     const open = S.data.assets.filter((a) => a.yahoo && S.result.positions.some((p) => p.open && p.assetId === a.id));
     const names = (l) => l.map((a) => a.ticker).join(', ');
     const failed = open.filter((a) => (q.errores || []).includes(a.yahoo));
-    const manual = open.filter((a) => !failed.includes(a) && q.precios[a.yahoo] && a.price && !priceOf(a).auto && q.precios[a.yahoo].m === a.currency);
     if (failed.length) toast(`Precios actualizados, menos ${names(failed)}: Yahoo no ha respondido.`, true);
     else toast(`Precios actualizados a las ${hhmm(new Date(q.generado))}`);
-    if (manual.length) toast(`${names(manual)}: se mantiene el precio que escribiste, porque es igual de reciente o más.`, true);
   }
 
   let codesTimer = null;
@@ -816,7 +814,7 @@
         <td class="num">${p.open ? qf(p.qty) : '<span class="pill">Cerrada</span>'}</td>
         <td class="num">${p.open ? M(p.avgCost) : '—'}</td>
         <td class="num">${p.open ? M(p.cost) : '—'}</td>
-        <td class="num">${p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(priceOf(a).price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>${priceNote(a)}` : ''}</td>
+        <td class="num">${p.open && priceOf(a).auto ? `<b class="auto-price">${cur(priceOf(a).price, a.currency)}</b>${priceNote(a)}` : p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(priceOf(a).price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>${priceNote(a)}` : ''}</td>
         <td class="num">${p.open ? (p.value !== null ? M(p.value) : '<span class="faint">—</span>') : '—'}</td>
         <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : ''}</td>
@@ -836,7 +834,7 @@
         ${brokers.length > 1 ? `<div class="seg" id="brokerSeg"><button data-b="" class="${S.ui.broker ? '' : 'on'}">Todos</button>${brokers.map((b) => `<button data-b="${esc(b)}" class="${S.ui.broker === b ? 'on' : ''}">${esc(b)}</button>`).join('')}</div>` : ''}
         <label class="check"><input type="checkbox" id="showClosed" ${S.ui.showClosed ? 'checked' : ''}> Mostrar cerradas</label>
         <span class="grow"></span>
-        <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance o de la gestora del fondo; si escribes uno, vale hasta que llegue otro más nuevo.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
+        <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance o de la gestora del fondo y se actualizan solos; pulsa ↻ para pedirlos ahora.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
       </div>
       ${list.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Coste medio</th><th class="num">Invertido</th><th class="num">Precio actual</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Peso</th><th class="num hide-m">Realizado</th><th class="num hide-m">Dividendos</th></tr></thead>
@@ -1617,11 +1615,19 @@
     f.price.value = toInput(priceOf(a).price); f.yahoo.value = a.yahoo || ''; f.target.value = toInput(a.target); f.sector.value = a.sector || '';
     f.watch.checked = !!a.watch; f.notes.value = a.notes || '';
     $('.cur', f).textContent = `(${f.currency.value})`;
+    lockPrice();
     $('#assetDelete').classList.toggle('hidden', !asset);
     $('#assetDialog').showModal();
   }
+  /** Con precio automático no se escribe a mano: para hacerlo hay que quitar el código. */
+  function lockPrice() {
+    const f = $('#assetForm'), a = assetCtx && assetCtx.asset;
+    f.price.disabled = !!(a && priceOf(a).auto && f.yahoo.value.trim().toUpperCase() === a.yahoo);
+    f.price.title = f.price.disabled ? 'Se lee solo. Para escribirlo a mano, borra el código de Yahoo Finance.' : '';
+  }
   function bindAssetForm() {
     const f = $('#assetForm');
+    f.yahoo.addEventListener('input', lockPrice);
     f.currency.addEventListener('change', () => ($('.cur', f).textContent = `(${f.currency.value})`));
     f.addEventListener('submit', (e) => {
       if (!e.submitter || e.submitter.value !== 'ok') return;
@@ -1635,7 +1641,10 @@
       let a = assetCtx.asset;
       if (a) {
         if (a.currency !== data.currency && S.data.ops.some((o) => o.assetId === a.id)) toast('Ojo: cambiar la divisa no recalcula los tipos de cambio de operaciones ya guardadas', true);
-        if (f.price.value === toInput(priceOf(a).price)) delete data.price; // sin tocar: no convierte un precio automático en manual
+        const now = priceOf(a);
+        if (f.price.value === toInput(now.price)) { // sin tocar: no convierte un precio automático en manual, salvo que se quite el código
+          if (now.auto && !data.yahoo) { data.price = now.price; data.priceDate = now.date; } else delete data.price;
+        }
         else data.priceDate = today();
         if (!data.yahoo && a.yahoo === undefined) delete data.yahoo;
         Object.assign(a, data);
