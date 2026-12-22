@@ -116,6 +116,10 @@ En Resumen, «Lo que tienes y lo que quieres» compara el reparto de tus inversi
 
 Debajo, la **calculadora de aportaciones** reparte el dinero que vayas a meter entre los grupos que se quedarían cortos, en proporción a lo que le falta a cada uno, sin vender nada. Recuerda la última cantidad (`settings.monthly`). Es solo la cuenta: no incluye comisiones ni compras mínimas.
 
+## Qué brókeres cuentan en la ganancia general
+
+En Ajustes, «Ganancia general: qué brókeres cuentan» enseña lo ganado o perdido en cada bróker desde el principio y deja quitar los que no quieras sumar (`settings.offBrokers`). Cambia las cifras generales de Resumen (valor, invertido, comisiones, evolución y ganado por año), con un aviso de lo que falta. No cambia los pesos, la calculadora de aportaciones, los avisos ni las demás pestañas: Hacienda cuenta todas tus cuentas juntas. Un bróker nuevo cuenta mientras no lo quites.
+
 ## Informe para la Renta
 
 En Fiscalidad, «Informe para la Renta» ordena las ventas y los dividendos del año como los pide el modelo 100, con el importe de cada casilla y un anexo con cada venta. Se puede guardar en PDF. Las casillas son las de la Renta 2025 (Orden HAC/277/2026, BOE de 27/03/2026) y están en `viewRenta`, en `js/app.js`: si Hacienda las cambia, hay que actualizarlas ahí.

@@ -466,6 +466,10 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
 .chart .line.ln-1 { stroke: var(--series-1); stroke-width: 2.4; } .chart .line.ln-2 { stroke: var(--series-2); } .chart .line.ln-0 { stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 5 4; }
 .chart .dot { stroke: var(--surface); stroke-width: 2; } .chart .dot.ln-1 { fill: var(--series-1); } .chart .dot.ln-2 { fill: var(--series-2); } .chart .dot.ln-0 { fill: var(--muted); }
+/* Brókeres que cuentan en la ganancia general */
+.scope-note { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; font-size: 13px; color: var(--muted); background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); }
+.scope-note b { color: var(--text); } .scope-off .check, .scope-off > b { opacity: .5; }
+.scope-sum { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 10px; font-weight: 600; }
 .evo-legend { flex-wrap: wrap; gap: 6px 22px; font-size: 13px; }
 .evo-legend b { color: var(--text); font-variant-numeric: tabular-nums; }
 .evo-legend i, .chart-tip .ln { display: inline-block; width: 16px; height: 0; border-radius: 0; border-top: 3px solid var(--series-1); }

@@ -131,7 +131,7 @@
         insertLot(s, { opId: op.id, date: op.date, qty, cost, washAdj: adj });
         bookIn(s, op.date, qty, cost - adj);
         s.acc.fees += fee; s.acc.taxes += tax; s.acc.bought += gross + fee + tax;
-        costEvents.push({ date: op.date, seq: ev.seq, delta: cost });
+        costEvents.push({ assetId: ev.assetId, date: op.date, seq: ev.seq, delta: cost });
       } else if (ev.kind === 'sell') {
         const { parts, missing: miss } = takeFifo(s, num(op.qty));
         // Diferencias de redondeo (p. ej. comisión en especie redondeada por el exchange) no son un error
@@ -168,7 +168,7 @@
             const share = -gain * (take / soldQty);
             deferred += share;
             s.washCap.set(b.id, (s.washCap.get(b.id) || 0) - take);
-            if (lot) { lot.cost += share; lot.washAdj += share; costEvents.push({ date: op.date, seq: ev.seq, delta: share }); }
+            if (lot) { lot.cost += share; lot.washAdj += share; costEvents.push({ assetId: ev.assetId, date: op.date, seq: ev.seq, delta: share }); }
             else s.pendingAdj.set(b.id, (s.pendingAdj.get(b.id) || 0) + share);
             wash.push({ buyOpId: b.id, buyDate: b.date, qty: take, amount: share });
             need -= take;
@@ -178,7 +178,7 @@
         s.acc.fees += fee; s.acc.taxes += tax; s.acc.sold += proceeds;
         s.acc.realized += gain + deferred; s.acc.deferred += deferred;
         const booked = bookOut(s, soldQty);
-        costEvents.push({ date: op.date, seq: ev.seq, delta: -(s.fund ? booked : costBasis) });
+        costEvents.push({ assetId: ev.assetId, date: op.date, seq: ev.seq, delta: -(s.fund ? booked : costBasis) });
         sales.push({
           opId: op.id, assetId: ev.assetId, ticker: asset.ticker, name: asset.name, isin: asset.isin || '',
           assetType: asset.type || 'Acción', date: op.date, year: +op.date.slice(0, 4), qty: soldQty,
@@ -215,7 +215,10 @@
         for (const p of parts) insertLot(s, { opId: p.opId, date: p.date, qty: p.qty * f, cost: p.cost, washAdj: p.washAdj, via: op.id });
         const entered = num(op.amount) || parts.booked; // sin valor apuntado, conserva el coste que traía
         bookIn(s, ev.date, inQty, entered);
-        if (s.fund) costEvents.push({ date: ev.date, seq: ev.seq, delta: entered - parts.booked });
+        if (s.fund) {
+          costEvents.push({ assetId: ev.assetId, date: ev.date, seq: ev.seq, delta: entered });
+          costEvents.push({ assetId: op.assetId, date: ev.date, seq: ev.seq, delta: -parts.booked });
+        }
       } else if (ev.kind === 'adjust') {
         const q = num(op.qty);
         if (q < 0) {
@@ -225,12 +228,12 @@
           if (had > EPS) for (const l of s.book) l.qty *= Math.max(0, 1 + q / had);
           const rest = s.lots.reduce((t, l) => t + l.qty, 0);
           if (rest > EPS) for (const l of s.lots) l.cost += lost * (l.qty / rest); // el coste no se pierde
-          else if (lost > 0.005) costEvents.push({ date: op.date, seq: ev.seq, delta: -lost });
+          else if (lost > 0.005) costEvents.push({ assetId: ev.assetId, date: op.date, seq: ev.seq, delta: -lost });
           if (missing > 1e-6) warnings.push({ type: 'oversell', opId: op.id, assetId: ev.assetId, date: op.date, text: `Ajuste de ${fmtQ(q)} ${asset.ticker} el ${op.date} mayor que lo que había en cartera.` });
         } else if (q > 0) {
           insertLot(s, { opId: op.id, date: op.date, qty: q, cost: num(op.amount), washAdj: 0 });
           bookIn(s, op.date, q, num(op.amount));
-          if (num(op.amount)) costEvents.push({ date: op.date, seq: ev.seq, delta: num(op.amount) });
+          if (num(op.amount)) costEvents.push({ assetId: ev.assetId, date: op.date, seq: ev.seq, delta: num(op.amount) });
         }
       } else if (ev.kind === 'dividend') {
         const gross = toEur(num(op.amount), op.fx);
@@ -286,17 +289,36 @@
 
     // Serie de capital invertido (coste de las posiciones abiertas) a lo largo del tiempo.
     costEvents.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
-    const invested = [];
-    let run = 0;
-    for (const e of costEvents) {
-      run += e.delta;
-      if (invested.length && invested[invested.length - 1].date === e.date) invested[invested.length - 1].value = run;
-      else invested.push({ date: e.date, value: run });
-    }
+    /** De todos los activos o solo de los que diga `only(assetId)`. */
+    const investedOf = (only) => {
+      const out = [];
+      let run = 0;
+      for (const e of costEvents) {
+        if (only && !only(e.assetId)) continue;
+        run += e.delta;
+        if (out.length && out[out.length - 1].date === e.date) out[out.length - 1].value = run;
+        else out.push({ date: e.date, value: run });
+      }
+      return out;
+    };
 
     const props = (state.props || []).map((x) => ({ ...x, amount: num(x.amount), wh: num(x.wh), year: +x.date.slice(0, 4) }))
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    return { positions, sales, dividends, transfers, warnings, invested, props };
+    return { positions, sales, dividends, transfers, warnings, invested: investedOf(), investedOf, props };
+  }
+
+  /**
+   * Ganado o perdido desde el principio por grupos de activos (por bróker, por ejemplo): ventas, dividendos y lo que aún se tiene.
+   * Un traspaso entre dos grupos deja en cada uno lo que ganó mientras el dinero estuvo en él. Devuelve Map(grupo → €).
+   */
+  function gainBy(result, keyOf) {
+    const out = new Map(), add = (id, v) => { const k = keyOf(id); out.set(k, (out.get(k) || 0) + v); };
+    for (const s of result.sales) add(s.assetId, s.real);
+    for (const d of result.dividends) add(d.assetId, d.net);
+    // Las pérdidas que Hacienda suma al coste no son dinero puesto: se descuentan de lo que aún se tiene
+    for (const p of result.positions) add(p.assetId, p.fiscal.unrealized === null ? 0 : p.fiscal.unrealized + p.lots.reduce((t, l) => t + num(l.washAdj), 0));
+    for (const t of result.transfers) if (t.latent !== null && t.toId && keyOf(t.fromId) !== keyOf(t.toId)) { add(t.fromId, t.latent); add(t.toId, -t.latent); }
+    return out;
   }
 
   function fmtQ(q) {
@@ -482,7 +504,7 @@
     return (p.cost + flat) * p.fxNow / (p.qty * (1 - pct));
   }
 
-  const api = { compute, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
+  const api = { compute, gainBy, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FIFO = api;
 })(typeof window !== 'undefined' ? window : globalThis);

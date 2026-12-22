@@ -38,12 +38,14 @@
   /**
    * Serie diaria desde la primera operación hasta hoy.
    * o = {assets, ops, hist, today, value: lo que vale hoy, priceNow: (activo) => precio de hoy en €}
+   * only = (id de activo) => si cuenta (sin él, todos). Lo que se traspasa a un activo que no cuenta es dinero sacado, y al revés, puesto.
    * Devuelve {days: [{date, value, flow, world}], approx: [{ticker, days}]}; flow = euros puestos (+) o sacados (−) ese día.
    */
   function build(o) {
-    const ops = o.ops.filter((x) => x.date <= o.today).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.seq || 0) - (b.seq || 0)));
+    const counts = (id) => !o.only || o.only(id);
+    const ops = o.ops.filter((x) => x.date <= o.today && (counts(x.assetId) || (x.type === 'transfer' && counts(x.toAssetId)))).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.seq || 0) - (b.seq || 0)));
     if (!ops.length) return { days: [], approx: [] };
-    const st = new Map(o.assets.map((a) => [a.id, { asset: a, qty: 0, splits: ops.filter((x) => x.type === 'split' && x.assetId === a.id && x.ratio > 0), known: [], guess: 0 }]));
+    const st = new Map(o.assets.map((a) => [a.id, { asset: a, off: !counts(a.id), qty: 0, splits: ops.filter((x) => x.type === 'split' && x.assetId === a.id && x.ratio > 0), known: [], guess: 0 }]));
     // Cantidades y precios en unidades de hoy: lo anterior a un split se multiplica por él
     const later = (s, op, date) => s.splits.reduce((k, x) => (x.date > date || (x.date === date && (x.seq || 0) > (op.seq || 0)) ? k * x.ratio : k), 1);
     const events = [];
@@ -56,11 +58,11 @@
       if (op.type === 'transfer') {
         const to = st.get(op.toAssetId), dateIn = op.dateIn && op.dateIn > op.date ? op.dateIn : op.date;
         known(s, op.date, num(op.amount) / num(op.qty) / k);
-        events.push({ date: op.date, op, s, k, costs });
+        events.push({ date: op.date, op, s, k, costs, to });
         if (to) {
           const kin = later(to, op, dateIn), qtyIn = num(op.qtyIn) || num(op.qty);
           known(to, dateIn, num(op.amount) / qtyIn / kin);
-          events.push({ date: dateIn, op, s: to, k: kin, enter: qtyIn });
+          events.push({ date: dateIn, op, s: to, k: kin, enter: qtyIn, from: s });
         }
       } else events.push({ date: op.date, op, s, k, costs });
     }
@@ -83,14 +85,23 @@
       let flow = 0;
       for (const s of st.values()) { const q = s.at(date); s.price = q.price; s.sure = q.sure; }
       for (; e < events.length && events[e].date <= date; e++) {
-        const { op, s, k, costs, enter } = events[e];
-        if (enter !== undefined) { s.qty += enter * k; moving.delete(op.id); continue; }
+        const { op, s, k, costs, enter, from, to } = events[e];
+        if (enter !== undefined) {
+          if (!s.off) s.qty += enter * k;
+          if (!s.off && from.off) flow += num(op.amount) || enter * k * s.price;
+          moving.delete(op.id); continue;
+        }
+        if (s.off) continue;
         const q = num(op.qty) * k;
         if (op.type === 'buy') { s.qty += q - num(op.feeQty) * k; flow += eur(num(op.qty) * num(op.price), op.fx) + costs; }
         else if (op.type === 'sell') {
           const part = q > 0 ? Math.min(1, s.qty / q) : 0, f = part > 0.9999 ? 1 : part; // no se vende lo que no hay
           flow -= (eur(num(op.qty) * num(op.price), op.fx) - costs) * f; s.qty = Math.max(0, s.qty - q);
-        } else if (op.type === 'transfer') { moving.set(op.id, num(op.amount) || Math.min(q, s.qty) * s.price); s.qty = Math.max(0, s.qty - q); flow += costs; }
+        } else if (op.type === 'transfer') {
+          const worth = num(op.amount) || Math.min(q, s.qty) * s.price;
+          if (to && to.off) flow -= worth; else moving.set(op.id, worth);
+          s.qty = Math.max(0, s.qty - q); flow += costs;
+        }
         else if (op.type === 'adjust') { s.qty = Math.max(0, s.qty + q); if (q > 0) flow += num(op.amount); }
         else if (op.type === 'dividend') flow -= eur(num(op.amount) - num(op.withholding), op.fx) - num(op.withholdingES) - num(op.fee);
       }
@@ -134,6 +145,7 @@
   /**
    * Un periodo de la serie. `from`: último día antes de empezar a contar (sin él, desde el principio).
    * points = [{date, value, put, world}], donde put es lo que valía al empezar más lo puesto desde entonces, y world lo mismo en el fondo mundial.
+   * short: no se compara con el fondo porque se sacó más dinero del que habría en él.
    * rate y worldRate son del periodo entero; si dura un año o más, `yearly` es cierto y van al año.
    */
   function period(days, from) {
@@ -144,17 +156,19 @@
     const t0 = base ? base.date : list[0].date, end = list[list.length - 1], span = Math.max(1, between(t0, end.date));
     let put = base ? base.value : 0, units = base && base.world ? base.value / base.world : 0;
     const points = base ? [{ date: base.date, value: base.value, put, world: base.value }] : [], flows = [];
-    const hasWorld = list.every((d) => d.world > 0);
+    let hasWorld = list.every((d) => d.world > 0), short = false;
     for (const d of list) {
       put += d.flow;
       if (d.flow) flows.push({ at: between(t0, d.date) / span, amount: d.flow });
       if (hasWorld) units += d.flow / d.world;
       points.push({ date: d.date, value: d.value, put, world: hasWorld ? units * d.world : null });
     }
+    // Si se sacó más de lo que habría en el fondo, seguir comparando sería deberle dinero: no hay comparación
+    if (hasWorld && points.some((p) => p.world < -1)) { hasWorld = false; short = true; for (const p of points) p.world = null; }
     const last = points[points.length - 1], yearly = span >= 365, start = base ? base.value : 0;
     const rate = (v) => { const g = growth(start, flows, v); return g === null ? null : (yearly ? Math.pow(g, 365 / span) : g) - 1; };
     return { points, from: t0, to: end.date, yearly, gain: last.value - put, rate: rate(last.value),
-      worldGain: hasWorld ? last.world - put : null, worldRate: hasWorld ? rate(last.world) : null, worldValue: last.world };
+      worldGain: hasWorld ? last.world - put : null, worldRate: hasWorld ? rate(last.world) : null, worldValue: last.world, short };
   }
 
   /** Mes a mes, del más reciente al más antiguo: {month: 'AAAA-MM', value, flow, gain, rate}. */

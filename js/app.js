@@ -172,6 +172,20 @@
     commit(); toast('Bróker añadido');
     return true;
   }
+  /** Brókeres que cuentan en la ganancia general (se eligen en Ajustes). null = todos.
+   *  used: los que tienen o han tenido algo; off: los que no cuentan; ok(id): si cuenta ese activo. */
+  function brokerScope() {
+    const used = usedBrokers(), out = S.data.settings.offBrokers || [], off = used.filter((b) => out.includes(b));
+    return off.length && off.length < used.length ? { off, ok: (id) => !off.includes(assetBroker(id)) } : null;
+  }
+  const usedBrokers = () => { const has = new Set(S.result.positions.map((p) => assetBroker(p.assetId))); return [...brokerOrder(), ''].filter((b) => has.has(b)); };
+  const brokerNames = (list) => list.map((b) => `<b>${esc(b || 'Sin bróker')}</b>`).join(', ').replace(/, (?=[^,]*$)/, ' y ');
+  /** Aviso de que las cifras generales no lo cuentan todo. */
+  function scopeNote() {
+    const sc = brokerScope();
+    return sc ? `<div class="scope-note"><span>Sin contar ${brokerNames(sc.off)}. Los pesos y los impuestos sí lo cuentan todo.</span><a href="#ajustes" id="toScope">Cambiar</a></div>` : '';
+  }
+  const bindScopeNote = () => { const a = $('#toScope'); if (a) a.addEventListener('click', () => { S.ui.toScope = true; }); };
   /** Borra un bróker de la lista. Si tiene activos u operaciones, no se borran: pasan al que se elija. */
   function dropBroker(b) {
     const assets = S.data.assets.filter((a) => assetBroker(a.id) === b), ops = S.data.ops.filter((o) => o.broker === b);
@@ -192,6 +206,7 @@
       if (used && !to) return toast('Elige a qué bróker pasan.', true);
       const name = to === '__none__' ? '' : to;
       S.data.settings.brokerOrder = others;
+      S.data.settings.offBrokers = (S.data.settings.offBrokers || []).filter((x) => x !== b);
       for (const a of assets) a.broker = name;
       for (const o of ops) o.broker = name;
       closeModal(); commit(); toast('Bróker borrado');
@@ -844,8 +859,14 @@
     const value = priced.reduce((s, p) => s + p.value, 0) + open.filter((p) => p.value === null).reduce((s, p) => s + p.cost, 0);
     const pricedCost = priced.reduce((s, p) => s + p.cost, 0);
     const unreal = priced.reduce((s, p) => s + p.unrealized, 0);
-    const fees = S.result.positions.reduce((s, p) => s + p.fees + p.taxes, 0);
+    const fees = (list || S.result.positions).reduce((s, p) => s + p.fees + p.taxes, 0);
     return { open, cost, value, unreal, unrealPct: pricedCost ? unreal / pricedCost : null, missing: open.length - priced.length, fees };
+  }
+
+  /** Lo mismo, solo con los brókeres que cuentan en la ganancia general. */
+  function countedTotals() {
+    const sc = brokerScope();
+    return totals(sc ? S.result.positions.filter((p) => sc.ok(p.assetId)) : undefined);
   }
 
   function emptyState_html(title, text, btn) {
@@ -853,9 +874,12 @@
   }
 
   /* ---------------- Lo ganado por año (Resumen y Posiciones) ---------------- */
-  /** Ventas cerradas y dividendos cobrados de un año ('' = todos), con el total y el detalle por activo. */
+  const COUNTED = Symbol('los brókeres que cuentan en Resumen');
+  /** Ventas cerradas y dividendos cobrados de un año ('' = todos), con el total y el detalle por activo.
+   *  broker: uno en concreto, COUNTED (los elegidos en Ajustes para Resumen) o nada (todos). */
   function gains(year, broker) {
-    const ok = (x) => (!year || x.year === +year) && (!broker || assetBroker(x.assetId) === broker);
+    const sc = broker === COUNTED ? brokerScope() : null, one = broker === COUNTED ? '' : broker;
+    const ok = (x) => (!year || x.year === +year) && (sc ? sc.ok(x.assetId) : !one || assetBroker(x.assetId) === one);
     const g = { total: 0, won: 0, lost: 0, div: 0, tax: 0, cost: 0, sold: 0, sales: 0, wins: 0, wonCost: 0, lostCost: 0, assets: new Map() };
     const row = (x) => {
       if (!g.assets.has(x.assetId)) g.assets.set(x.assetId, { id: x.assetId, total: 0, div: 0, cost: 0, sold: 0, sales: 0, years: {}, sold1: {} });
@@ -902,7 +926,7 @@
   function gainsCard(detail, broker) {
     const years = gainYears();
     if (!years.length) return '';
-    const y = gainYear(years), g = gains(y, broker);
+    const y = gainYear(years), g = gains(y, broker), sc = broker === COUNTED ? brokerScope() : null;
     const list = [...g.assets.values()].sort((a, b) => b.total - a.total);
     const cols = y ? [] : years.slice().reverse();
     const sum = (k) => list.reduce((t, r) => t + (r.years[k] || 0), 0);
@@ -920,7 +944,7 @@
         : cols.map((c) => gain(sum(c), 'th', soldIn(c))).join('') + gain(g.total, 'th', soldAll(g))}</tr></tfoot></table></div>`;
     const real = g.total - g.div;
     return `<div class="card gains">
-      <div class="card-head"><h3>${g.total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}${broker ? ' · ' + esc(broker) : ''}<span class="sub">Ventas ya hechas y dividendos, con las comisiones descontadas. Lo que aún tienes no cuenta aquí.</span></h3>
+      <div class="card-head"><h3>${g.total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}${broker && broker !== COUNTED ? ' · ' + esc(broker) : ''}<span class="sub">Ventas ya hechas y dividendos, con las comisiones descontadas. Lo que aún tienes no cuenta aquí.${sc ? ` Sin ${brokerNames(sc.off)}.` : ''}</span></h3>
         <div class="seg" id="gainYears" role="group" aria-label="Año">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Todo'}</button>`).join('')}</div></div>
       <div class="gains-row">
         <div><div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>${g.cost ? `<div class="gains-rate"><b class="${cls(real)}">${pct(real / g.cost)}</b> <span class="muted small">sobre lo que costó${g.div ? ', sin dividendos' : ''}</span></div>` : ''}</div>
@@ -937,7 +961,7 @@
   /** Resumen: lo cobrado de cuentas de fondeo el año elegido, y la suma con las inversiones. */
   function propsCard() {
     if (!S.result.props.length) return '';
-    const y = gainYear(gainYears()), p = FIFO.propReport(S.result.props.filter((x) => !y || x.year === +y)), inv = gains(y).total;
+    const y = gainYear(gainYears()), p = FIFO.propReport(S.result.props.filter((x) => !y || x.year === +y)), inv = gains(y, COUNTED).total;
     return `<div class="card gains">
       <div class="card-head"><h3>Cuentas de fondeo ${y ? 'en ' + y : 'en total'}<span class="sub">Lo cobrado menos las cuotas y otros gastos, antes de impuestos</span></h3></div>
       <div class="gains-row">
@@ -967,8 +991,8 @@
   function evolution() {
     if (!S.hist || !S.data.ops.length) return null;
     if (!S.evo || S.evo.result !== S.result || S.evo.hist !== S.hist) {
-      const fx = S.data.settings.fxRates;
-      const e = Evolution.build({ assets: S.data.assets, ops: S.data.ops, hist: S.hist, today: today(), value: totals().value,
+      const fx = S.data.settings.fxRates, sc = brokerScope();
+      const e = Evolution.build({ only: sc ? sc.ok : undefined, assets: S.data.assets, ops: S.data.ops, hist: S.hist, today: today(), value: countedTotals().value,
         codeOf: S.demo ? (a) => a.id : undefined,
         priceNow: (a) => { const r = a.currency && a.currency !== 'EUR' ? fx[a.currency] || a.fxNow : 1; return r ? priceOf(a).price / r : 0; } });
       S.evo = { result: S.result, hist: S.hist, ...e, months: Evolution.months(e.days) };
@@ -989,7 +1013,7 @@
     if (!e) return '';
     const { list, p, r } = evoNow(e), world = r.worldGain !== null, last = r.points[r.points.length - 1], diff = r.gain - r.worldGain, name = esc(S.hist.nombre || 'fondo mundial');
     const per = (v) => `${pct(v)} <span class="muted small">${r.yearly ? 'al año' : p[3]}</span>`;
-    const putName = p[2] ? 'Valor al empezar más lo puesto' : 'Lo que has puesto';
+    const putName = last.put < -0.005 ? 'Has sacado de más' : p[2] ? 'Valor al empezar más lo puesto' : 'Lo que has puesto';
     return `<div class="card gains evo">
       <div class="card-head"><h3>Evolución de tu cartera<span class="sub">Lo que vale cada día, comparado con lo que has puesto y con un fondo del mundo entero</span></h3>
         <div class="seg" id="evoSeg" role="group" aria-label="Periodo">${list.map((x) => `<button data-p="${x[0]}" class="${x === p ? 'on' : ''}" aria-pressed="${x === p}">${x[1]}</button>`).join('')}</div></div>
@@ -1000,9 +1024,9 @@
           ${world ? `<div><dt>El fondo mundial</dt><dd class="${cls(r.worldRate)}">${per(r.worldRate)}</dd></div>
           <div><dt>Comparado con el fondo</dt><dd>${Math.abs(diff) < 1 ? 'Igual' : `${M(Math.abs(diff))} <span class="muted small">${diff > 0 ? 'más que con él' : 'menos que con él'}</span>`}</dd></div>` : ''}
         </dl></div>
-      <div class="legend evo-legend"><span><i class="ln-1"></i>Tu cartera <b>${M(last.value)}</b></span><span><i class="ln-0"></i>${putName} <b>${M(last.put)}</b></span>${world ? `<span><i class="ln-2"></i>En el fondo mundial <b>${M(last.world)}</b></span>` : ''}</div>
+      <div class="legend evo-legend"><span><i class="ln-1"></i>Tu cartera <b>${M(last.value)}</b></span><span><i class="ln-0"></i>${putName} <b>${M(last.put < -0.005 ? -last.put : last.put)}</b></span>${world ? `<span><i class="ln-2"></i>En el fondo mundial <b>${M(last.world)}</b></span>` : ''}</div>
       <div class="chart" id="chEvo"></div>
-      ${world ? `<p class="hint">El fondo mundial es el ${name}: el mismo dinero, puesto y sacado los mismos días que tú. Los porcentajes tienen en cuenta cuándo entró y salió cada euro.</p>` : ''}
+      ${world ? `<p class="hint">El fondo mundial es el ${name}: el mismo dinero, puesto y sacado los mismos días que tú. Los porcentajes tienen en cuenta cuándo entró y salió cada euro.</p>` : r.short ? '<p class="hint">Aquí no se compara con el fondo mundial: has sacado más dinero del que habría en él.</p>' : ''}
       ${e.approx.length ? `<p class="hint">Sin precio guardado algunos días, que van aproximados: ${e.approx.map((a) => `${esc(a.ticker)} (${a.days} ${a.days === 1 ? 'día' : 'días'})`).join(', ')}.</p>` : ''}
       <details id="evoMonths" ${S.ui.evoOpen ? 'open' : ''}><summary>Ver mes a mes</summary><div class="table-wrap"><table class="evo-table">
         <thead><tr><th>Mes</th><th class="num">Ganado</th><th class="num">%</th><th class="num">Puesto o sacado</th><th class="num">Valía al acabar</th></tr></thead>
@@ -1033,29 +1057,30 @@
           <button class="btn ghost" data-act="import">Importar CSV</button>
         </div></div>${propsCard()}`;
     }
-    const t = totals();
+    const t = totals(), c = countedTotals(), sc = brokerScope();
     const y = thisYear();
     const ty = S.tax[y] || {};
     const alerts = buildAlerts(t);
     const recent = FIFO.sortOps(S.data.ops).slice(-6).reverse();
     return `
+    ${scopeNote()}
     <div class="kpis">
-      <div class="kpi hero"><div class="lbl">Valor de la cartera</div><div class="val">${M(t.value)}</div>
-        <div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)} latente</div></div>
-      <div class="kpi"><div class="lbl">Capital invertido</div><div class="val">${M(t.cost)}</div>
-        <div class="delta muted">${t.open.length} posiciones abiertas</div></div>
+      <div class="kpi hero"><div class="lbl">Valor de la cartera</div><div class="val">${M(c.value)}</div>
+        <div class="delta ${cls(c.unreal)}">${M(c.unreal, { signed: 1 })} · ${pct(c.unrealPct)} latente</div></div>
+      <div class="kpi"><div class="lbl">Capital invertido</div><div class="val">${M(c.cost)}</div>
+        <div class="delta muted">${c.open.length} posiciones abiertas</div></div>
       <div class="kpi"><div class="lbl">Impuesto estimado ${y}</div><div class="val">${M(Math.max(0, ty.total || 0))}</div>
         <div class="delta muted">${ty.prop ? `Inversiones ${M(ty.result)} · fondeo ${M(ty.prop.result)}` : `Base del ahorro ${M(ty.base || 0)}`}</div></div>
-      <div class="kpi"><div class="lbl">Comisiones e impuestos pagados</div><div class="val">${M(t.fees)}</div>
+      <div class="kpi"><div class="lbl">Comisiones e impuestos pagados</div><div class="val">${M(c.fees)}</div>
         <div class="delta muted">histórico total</div></div>
     </div>
     ${evoCard()}
-    ${gainsCard(false)}
+    ${gainsCard(false, COUNTED)}
     ${propsCard()}
     <div class="grid-2">
       <div class="card"><div class="card-head"><h3>Capital invertido<span class="sub">Coste de las posiciones abiertas a lo largo del tiempo</span></h3></div>
         <div class="chart" id="chInvested"></div></div>
-      <div class="card"><div class="card-head"><h3>Peso en cartera<span class="sub">${t.missing ? 'Por valor (a coste si no hay precio)' : 'Por valor de mercado'}</span></h3></div>
+      <div class="card"><div class="card-head"><h3>Peso en cartera<span class="sub">${t.missing ? 'Por valor (a coste si no hay precio)' : 'Por valor de mercado'}${sc ? ', con todos tus brókeres' : ''}</span></h3></div>
         ${weightsHtml(t)}</div>
     </div>
     ${targetsHtml(t)}
@@ -1069,11 +1094,12 @@
       ${opsTable(recent, true)}</div>`;
   }
   afterRender.resumen = () => {
-    bindGains();
+    bindGains(); bindScopeNote();
     if (!S.data.ops.length) return;
+    const sc = brokerScope();
     bindEvo(); bindPlan(totals());
     const tt = $('#toTargets'); if (tt) tt.addEventListener('click', () => { S.ui.toTargets = true; });
-    Charts.area($('#chInvested'), S.result.invested, { label: 'Capital invertido' });
+    Charts.area($('#chInvested'), sc ? S.result.investedOf(sc.ok) : S.result.invested, { label: 'Capital invertido' });
     const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r, cost: S.result.sales.reduce((t, s) => t + (s.year === r.year ? s.cost : 0), 0) }));
     Charts.bars($('#chYears'), years, {
       empty: 'Aún no has cerrado ninguna venta',
@@ -1114,7 +1140,7 @@
     const strip = (label, key) => `<div class="mix-row"><span class="muted small">${label}</span>
       <div class="mix" role="img" aria-label="${label}: ${rows.map((r) => `${r.label} ${p1(r[key])}`).join(', ')}">${rows.filter((r) => r[key] > 0.05).map((r) => `<i class="g-${r.k}" style="flex:${r[key].toFixed(3)} 1 0" title="${r.label}: ${p1(r[key])}"></i>`).join('')}</div></div>`;
     const gap = (r) => (Math.abs(r.now - r.want) < 0.5 ? '<span class="muted">En su sitio</span>' : `<span class="muted">${r.diff > 0 ? '▲ Te sobran' : '▼ Te faltan'}</span> <b>${M(Math.abs(r.diff))}</b>`);
-    return `<div class="card mix-card"><div class="card-head"><h3>Lo que tienes y lo que quieres<span class="sub">Tus inversiones por grupos, por su valor de hoy</span></h3><a href="#ajustes" class="small" id="toTargets">Cambiar pesos</a></div>
+    return `<div class="card mix-card"><div class="card-head"><h3>Lo que tienes y lo que quieres<span class="sub">Tus inversiones por grupos, por su valor de hoy${brokerScope() ? ', con todos tus brókeres' : ''}</span></h3><a href="#ajustes" class="small" id="toTargets">Cambiar pesos</a></div>
       ${strip('Tienes', 'now')}${strip('Quieres', 'want')}
       <div class="mix-groups">${rows.map((r) => `<div class="mix-g"><div class="mix-name"><i class="g-${r.k}"></i>${r.label}</div>
         <div class="mix-now">${p1(r.now)} <span class="small muted">quieres ${p1(r.want)}</span></div>
@@ -1206,6 +1232,31 @@
       commit(); toast('Guardado');
     }));
     if (S.ui.toTargets) { S.ui.toTargets = false; setTimeout(() => $('#targetsCard').scrollIntoView({ block: 'center' }), 60); }
+  }
+
+  /** Tarjeta de Ajustes para elegir qué brókeres suman en la ganancia general. */
+  function scopeCard() {
+    const used = usedBrokers();
+    if (used.length < 2) return '';
+    const sc = brokerScope(), by = FIFO.gainBy(S.result, assetBroker), on = used.filter((b) => !sc || !sc.off.includes(b));
+    const sum = on.reduce((t, b) => t + (by.get(b) || 0), 0), val = (v) => `<b class="${cls(v)}">${M(v, { signed: 1 })}</b>`;
+    return `<div class="card" id="scopeCard"><div class="card-head"><h3>Ganancia general: qué brókeres cuentan</h3></div>
+      <p>Desmarca los que no quieras sumar en las cifras de Resumen. No se borra nada: las demás pestañas y los pesos los siguen contando.</p>
+      ${used.map((b, i) => `<div class="kv ${on.includes(b) ? '' : 'scope-off'}"><label class="check"><input type="checkbox" data-scope="${i}" ${on.includes(b) ? 'checked' : ''}> ${esc(b || 'Sin bróker')}</label>${val(by.get(b) || 0)}</div>`).join('')}
+      <div class="kv scope-sum"><span>${sum < -0.005 ? 'Perdido' : 'Ganado'} en general</span>${val(sum)}</div>
+      <p class="hint">Desde el principio: ventas, dividendos y lo que aún tienes a precio de hoy, con las comisiones descontadas.</p>
+    </div>`;
+  }
+  function bindScope() {
+    const used = usedBrokers();
+    $$('[data-scope]').forEach((box) => box.addEventListener('change', () => {
+      const off = $$('[data-scope]').filter((x) => !x.checked).map((x) => used[+x.dataset.scope]);
+      if (off.length === used.length) { box.checked = true; return toast('Deja marcado al menos un bróker.', true); }
+      S.data.settings.offBrokers = off;
+      commit();
+      const again = $(`[data-scope="${box.dataset.scope}"]`); if (again) again.focus({ preventScroll: true });
+    }));
+    if (S.ui.toScope) { S.ui.toScope = false; setTimeout(() => { const c = $('#scopeCard'); if (c) c.scrollIntoView({ block: 'center' }); }, 60); }
   }
 
   function weightsHtml(t) {
@@ -2331,6 +2382,8 @@
         <p style="margin-top:10px">Si vendes con pérdidas y compras el mismo valor en los 2 meses anteriores o posteriores, esa pérdida no se declara hasta que vendas las acciones recompradas. La app la suma al coste de esas acciones.</p>
       </div>
 
+      ${scopeCard()}
+
       ${targetsCard()}
 
       <div class="card"><div class="card-head"><h3>Brókeres</h3></div>
@@ -2361,7 +2414,7 @@
     </div>`;
   }
   afterRender.ajustes = () => {
-    bindTargets();
+    bindTargets(); bindScope();
     $('#newBroker').addEventListener('click', askBroker);
     $$('[data-drop]').forEach((b) => b.addEventListener('click', () => dropBroker(b.dataset.drop)));
     $$('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
@@ -2423,7 +2476,7 @@
     $('#changePw').addEventListener('click', changePassword);
     $('#wipeBtn').addEventListener('click', async () => {
       const ok = await confirmBox('Borrar todo', `<p>Se eliminarán <b>${S.data.ops.length} operaciones y ${S.data.assets.length} activos</b>${S.result.props.length ? `, y también <b>${S.result.props.length} apuntes de cuentas de fondeo</b>` : ''}.${(S.data.money || []).length ? ' Lo que tienes en Money no se toca.' : ''} Descarga antes una copia si tienes dudas. No se puede deshacer.</p>`, 'Borrar todo', true);
-      if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; S.data.settings.brokerOrder = []; commit(); toast('Datos borrados'); }
+      if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; S.data.settings.brokerOrder = []; S.data.settings.offBrokers = []; commit(); toast('Datos borrados'); }
     });
   };
 
