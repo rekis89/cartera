@@ -441,7 +441,8 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .broker-group[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
 .broker-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .bg-name { font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
-.bg-sum { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bg-sum { font-size: 15px; font-variant-numeric: tabular-nums; }
+.bg-sum > * { white-space: nowrap; }
 
 /* Porcentaje junto a un importe ganado o perdido */
 .rate { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -449,3 +450,5 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .gains-rate { margin-top: 2px; font-size: 16px; font-variant-numeric: tabular-nums; }
 .asset-card .won { padding-top: 10px; border-top: 1px dashed var(--border); }
 .bg-won { white-space: nowrap; font-variant-numeric: tabular-nums; margin-right: 8px; }
+.asset-card .meta { gap: 10px; }
+.nowrap { white-space: nowrap; }
