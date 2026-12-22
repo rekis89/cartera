@@ -235,6 +235,19 @@
     eq([...b.acciones, ...b.etf, ...b.cripto].reduce((t, x) => t + x.net, 0), rep.gp);
   });
 
+  t('Cuentas de fondeo: base general, aparte del ahorro y según los otros ingresos', () => {
+    const st = { assets: [{ id: 'b', ticker: 'B', type: 'Cripto', currency: 'EUR' }], ops: [buy('b', '2026-01-10', 1, 1000), sell('b', '2026-09-10', 1, 300)], props: [
+      { id: '1', date: '2026-02-01', kind: 'fee', amount: 300, ded: true }, { id: '2', date: '2026-03-01', kind: 'fee', amount: 200, ded: false },
+      { id: '3', date: '2026-05-01', kind: 'pay', amount: 2000, wh: 100 }, { id: '4', date: '2026-05-01', kind: 'refund', amount: 300, ded: true },
+      { id: '5', date: '2027-05-01', kind: 'pay', amount: 60000 }, { id: '6', date: '2028-05-01', kind: 'fee', amount: 1000, ded: true },
+    ] };
+    const rep = FIFO.taxReport(FIFO.compute(st), { otherBase: (y) => (y === 2027 ? 0 : 25000) }), p = rep[2026].prop;
+    eq(p.cash, 1700); eq(p.income, 2300); eq(p.diff, 2000); eq(p.hard, 100); eq(p.net, 1900); eq(p.tax, 570); eq(p.result, 470); // 30 % de 1900
+    eq(rep[2026].base, 0); eq(rep[2026].total, 470); // la pérdida de cripto no los tapa
+    // 2027: 60000 − 2000 (tope) = 58000 → 2365,5 + 1860 + 4500 + 8436 − 1054,5 del mínimo personal
+    eq(rep[2027].prop.hard, 2000); eq(rep[2027].prop.tax, 16107); eq(rep[2028].prop.net, -1000); eq(rep[2028].prop.tax, -300);
+  });
+
   t('CSV: números en formato español e inglés', () => {
     eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
     eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);

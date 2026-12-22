@@ -86,6 +86,10 @@ En Posiciones, «Vender a 0 €» es el precio al que tendrías que vender toda 
 
 En Resumen y en Posiciones, los botones de año muestran lo ganado o perdido con las ventas hechas ese año y los dividendos cobrados, con las comisiones descontadas. Posiciones añade el detalle por activo. Es el dinero real; lo que cuenta para Hacienda, con la regla de los dos meses, está en Fiscalidad, que también tiene un botón «Todo» con cada año y el total.
 
+## Cuentas de fondeo (prop firms)
+
+En Operaciones, «Cuentas de fondeo» guarda los pagos de empresas de trading, las cuotas de las pruebas y sus devoluciones (`props` en los datos). No son parte de la cartera. En Fiscalidad se calculan aparte: rendimiento de actividad económica en la base general (consulta vinculante V1722-23), en estimación directa simplificada, con el 5 % de difícil justificación (máximo 2.000 €). El impuesto es lo que suben sobre la base liquidable general que ya haya, que se escribe en la misma tarjeta. La escala es orientativa (`GENERAL` en `js/fifo.js`): cada comunidad tiene la suya. El CSV de operaciones no los incluye; la copia de seguridad cifrada, sí.
+
 ## Informe para la Renta
 
 En Fiscalidad, «Informe para la Renta» ordena las ventas y los dividendos del año como los pide el modelo 100, con el importe de cada casilla y un anexo con cada venta. Se puede guardar en PDF. Las casillas son las de la Renta 2025 (Orden HAC/277/2026, BOE de 27/03/2026) y están en `viewRenta`, en `js/app.js`: si Hacienda las cambia, hay que actualizarlas ahí.

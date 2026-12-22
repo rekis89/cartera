@@ -268,7 +268,9 @@
       else invested.push({ date: e.date, value: run });
     }
 
-    return { positions, sales, dividends, transfers, warnings, invested };
+    const props = (state.props || []).map((x) => ({ ...x, amount: num(x.amount), wh: num(x.wh), year: +x.date.slice(0, 4) }))
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return { positions, sales, dividends, transfers, warnings, invested, props };
   }
 
   function fmtQ(q) {
@@ -294,6 +296,33 @@
       prev = limit;
     }
     return tax;
+  }
+
+  /* ---------------- Fiscalidad: cuentas de fondeo (base general) ---------------- */
+
+  /** Escala general orientativa: tramos estatales más unos autonómicos tipo. Cada comunidad tiene los suyos. */
+  const GENERAL = [[12450, 0.19], [20200, 0.24], [35200, 0.30], [60000, 0.37], [300000, 0.45], [Infinity, 0.47]];
+  const PERSONAL_MIN = 5550; // mínimo personal del contribuyente
+  function generalTax(base) {
+    const scale = (b) => { let prev = 0, t = 0; for (const [lim, rate] of GENERAL) { if (b <= prev) break; t += (Math.min(b, lim) - prev) * rate; prev = lim; } return t; };
+    return base > 0 ? scale(base) - scale(Math.min(base, PERSONAL_MIN)) : 0;
+  }
+
+  /**
+   * Pagos de empresas de fondeo de un año: rendimiento de actividad económica (profesional), base general (DGT V1722-23).
+   * Estimación directa simplificada: 5 % de gastos de difícil justificación, con un máximo de 2.000 €.
+   * El impuesto es lo que suben los pagos sobre `other`, la base liquidable general que ya hay sin ellos (el sueldo).
+   *  - pay: pago recibido, íntegro · fee: cuota u otro gasto · refund: devolución de una cuota
+   *  - ded: el gasto se resta en Hacienda (y entonces su devolución es un ingreso)
+   */
+  function propReport(rows, other) {
+    const sum = (f, k) => rows.filter(f).reduce((t, x) => t + num(x[k || 'amount']), 0);
+    const paid = sum((x) => x.kind === 'pay'), fees = sum((x) => x.kind === 'fee'), refunds = sum((x) => x.kind === 'refund');
+    const wh = sum((x) => x.kind === 'pay', 'wh');
+    const feesDed = sum((x) => x.kind === 'fee' && x.ded), refundsTax = sum((x) => x.kind === 'refund' && x.ded);
+    const income = paid + refundsTax, diff = income - feesDed, hard = Math.min(2000, 0.05 * Math.max(0, diff)), net = diff - hard;
+    const base = Math.max(0, num(other)), tax = generalTax(base + net) - generalTax(base);
+    return { count: rows.length, paid, fees, refunds, wh, cash: paid + refunds - fees - wh, feesDed, refundsTax, income, diff, hard, net, other: base, tax, result: tax - wh };
   }
 
   /**
@@ -343,6 +372,8 @@
     const years = new Set();
     result.sales.forEach((s) => years.add(s.year));
     result.dividends.forEach((d) => years.add(d.year));
+    const props = result.props || [];
+    props.forEach((x) => years.add(x.year));
     if (opts.untilYear) years.add(opts.untilYear);
     const sorted = [...years].sort((a, b) => a - b);
     if (sorted.length) for (let y = sorted[0]; y <= sorted[sorted.length - 1]; y++) years.add(y);
@@ -408,6 +439,9 @@
         result: cuota - whES - ddi,
         brackets: brackets(y),
       };
+      const yp = props.filter((x) => x.year === y);
+      out[y].prop = yp.length ? propReport(yp, opts.otherBase ? opts.otherBase(y) : 0) : null;
+      out[y].total = out[y].result + (out[y].prop ? out[y].prop.result : 0); // ahorro + cuentas de fondeo
     }
     return out;
   }
@@ -422,7 +456,7 @@
     return (p.cost + flat) * p.fxNow / (p.qty * (1 - pct));
   }
 
-  const api = { compute, breakEven, washApplies, taxReport, taxBoxes, progressiveTax, brackets, addMonths, sortOps, toEur };
+  const api = { compute, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FIFO = api;
 })(typeof window !== 'undefined' ? window : globalThis);

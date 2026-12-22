@@ -234,7 +234,8 @@
     ]);
   }
 
-  function exportTax(year, sales, dividends, report) {
+  const PROP_ES = { pay: 'pago recibido', fee: 'gasto', refund: 'devolución de cuota' };
+  function exportTax(year, sales, dividends, report, props) {
     const rows = [[`Informe fiscal ${year} — estimación generada por Cartera FIFO`], []];
     rows.push(['GANANCIAS Y PÉRDIDAS PATRIMONIALES (transmisión de acciones/ETF admitidos a negociación)']);
     rows.push(['Fecha transmisión', 'Tipo', 'Ticker', 'Nombre', 'ISIN', 'Cantidad', 'Valor transmisión (€)', 'Valor adquisición (€)', 'Resultado (€)', 'Pérdida diferida regla 2 meses (€)', 'Resultado computable (€)', 'Fechas adquisición (FIFO)']);
@@ -247,8 +248,16 @@
     for (const d of dividends) {
       rows.push([d.date, d.ticker, d.name, d.isin, esNum(d.gross, 2), esNum(d.whOrigin, 2), esNum(d.whES, 2), esNum(d.fee, 2), esNum(d.net, 2)]);
     }
+    if (props && props.length) {
+      rows.push([], ['CUENTAS DE FONDEO (rendimientos de actividades económicas, base general)']);
+      rows.push(['Fecha', 'Tipo', 'Empresa', 'Importe (€)', 'Retención IRPF (€)', 'Cuenta para Hacienda', 'Notas']);
+      for (const x of props) rows.push([x.date, PROP_ES[x.kind], x.firm, esNum(x.amount, 2), esNum(x.wh, 2), x.kind === 'pay' || x.ded ? 'sí' : 'no', x.notes]);
+      const p = report && report.prop;
+      if (p) rows.push(['Ingresos', esNum(p.income, 2)], ['Gastos deducibles', esNum(p.feesDed, 2)], ['Gastos de difícil justificación (5 %)', esNum(p.hard, 2)],
+        ['Rendimiento neto', esNum(p.net, 2)], ['Impuesto estimado', esNum(p.tax, 2)], ['Retenciones', esNum(p.wh, 2)], ['Resultado estimado de las cuentas de fondeo', esNum(p.result, 2)]);
+    }
     if (report) {
-      rows.push([], ['RESUMEN'],
+      rows.push([], ['RESUMEN DE LAS INVERSIONES (base del ahorro)'],
         ['Ganancias computables', esNum(report.gains, 2)], ['Pérdidas computables', esNum(report.losses, 2)],
         ['De ellas, ventas de ETC (capital mobiliario)', esNum(report.etc, 2)], ['Dividendos brutos', esNum(report.divGross, 2)], ['Compensado entre ganancias y capital mobiliario (25 %)', esNum(report.compCurrent, 2)],
         ['Pérdidas de años anteriores aplicadas', esNum(report.compPrev, 2)], ['Base imponible del ahorro estimada', esNum(report.base, 2)],

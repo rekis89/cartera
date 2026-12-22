@@ -34,6 +34,8 @@
   const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const toInput = (v) => (v === null || v === undefined || v === '' || isNaN(v) ? '' : String(v).replace('.', ','));
   const pn = (v) => { const n = CSV.parseNum(v); return isNaN(n) ? null : n; };
+  /** Importes en euros: «25.000» son veinticinco mil, no 25. */
+  const pnEur = (v) => pn(/^\s*\d{1,3}(\.\d{3})+\s*€?\s*$/.test(v) ? String(v).replace(/\./g, '') : v);
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2));
   const today = () => new Date().toISOString().slice(0, 10);
   const thisYear = () => new Date().getFullYear();
@@ -215,8 +217,16 @@
 
   function recompute() {
     S.result = FIFO.compute(S.data, { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates, priceOf });
-    S.tax = FIFO.taxReport(S.result, { untilYear: thisYear() });
+    S.tax = FIFO.taxReport(S.result, { untilYear: thisYear(), otherBase });
   }
+
+  /** Base liquidable general sin las cuentas de fondeo (el sueldo): la escrita para ese año o, si no, la del año más cercano. */
+  function otherBase(y) {
+    const all = S.data.settings.otherBase || {};
+    const k = Object.keys(all).map(Number).sort((a, b) => Math.abs(a - y) - Math.abs(b - y) || a - b)[0];
+    return k === undefined ? 0 : all[k];
+  }
+  const hasTax = (r) => !!(r && (r.salesCount || r.divCount || r.prop));
 
   /** Aplica un cambio: recalcula, repinta y guarda (cifrado). */
   function commit() {
@@ -797,7 +807,7 @@
   }
   /** Años con ventas o dividendos, y siempre el actual (aunque aún no haya nada en él). */
   const gainYears = () => {
-    const done = [...S.result.sales, ...S.result.dividends].map((x) => x.year);
+    const done = [...S.result.sales, ...S.result.dividends, ...S.result.props].map((x) => x.year);
     return done.length ? [...new Set([thisYear(), ...done])].sort((a, b) => b - a) : [];
   };
   /** Año elegido ('' = todos). Es el mismo en todas las tarjetas; al abrir la app, el actual. */
@@ -851,7 +861,25 @@
       ${detail ? '' : '<a href="#posiciones" class="small" id="gainsMore">Ver por activo →</a>'}
     </div>`;
   }
+  /** Resumen: lo cobrado de cuentas de fondeo el año elegido, y la suma con las inversiones. */
+  function propsCard() {
+    if (!S.result.props.length) return '';
+    const y = gainYear(gainYears()), p = FIFO.propReport(S.result.props.filter((x) => !y || x.year === +y)), inv = gains(y).total;
+    return `<div class="card gains">
+      <div class="card-head"><h3>Cuentas de fondeo ${y ? 'en ' + y : 'en total'}<span class="sub">Lo cobrado menos las cuotas y otros gastos, antes de impuestos</span></h3></div>
+      <div class="gains-row">
+        <div class="gains-total ${cls(p.cash)}">${M(p.cash, { signed: 1 })}</div>
+        <dl class="gains-parts">
+          <div><dt>Pagos recibidos</dt><dd>${M(p.paid + p.refunds)}</dd></div>
+          <div><dt>Cuotas y gastos</dt><dd>${M(-p.fees)}</dd></div>
+          <div><dt>Junto con tus inversiones</dt><dd class="${cls(p.cash + inv)}">${M(p.cash + inv, { signed: 1 })}</dd></div>
+        </dl></div>
+      <a href="#operaciones" class="small" id="propsMore">Ver los pagos →</a>
+    </div>`;
+  }
   function bindGains() {
+    const pm = $('#propsMore');
+    if (pm) pm.addEventListener('click', () => { S.ui.opsTab = 'props'; });
     $$('#gainYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
     const more = $('#gainsMore');
     if (more) more.addEventListener('click', () => { S.ui.toGains = true; });
@@ -871,7 +899,7 @@
         <div class="row gap" style="justify-content:center;margin-top:16px">
           <button class="btn primary" data-act="add-op"><i class="ic ic-plus"></i>Añadir operación</button>
           <button class="btn ghost" data-act="import">Importar CSV</button>
-        </div></div>`;
+        </div></div>${propsCard()}`;
     }
     const t = totals();
     const y = thisYear();
@@ -884,12 +912,13 @@
         <div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)} latente</div></div>
       <div class="kpi"><div class="lbl">Capital invertido (coste FIFO)</div><div class="val">${M(t.cost)}</div>
         <div class="delta muted">${t.open.length} posiciones abiertas</div></div>
-      <div class="kpi"><div class="lbl">Impuesto estimado ${y}</div><div class="val">${M(Math.max(0, ty.result || 0))}</div>
-        <div class="delta muted">Base del ahorro ${M(ty.base || 0)}</div></div>
+      <div class="kpi"><div class="lbl">Impuesto estimado ${y}</div><div class="val">${M(Math.max(0, ty.total || 0))}</div>
+        <div class="delta muted">${ty.prop ? `Inversiones ${M(ty.result)} · fondeo ${M(ty.prop.result)}` : `Base del ahorro ${M(ty.base || 0)}`}</div></div>
       <div class="kpi"><div class="lbl">Comisiones e impuestos pagados</div><div class="val">${M(t.fees)}</div>
         <div class="delta muted">histórico total</div></div>
     </div>
     ${gainsCard(false)}
+    ${propsCard()}
     <div class="grid-2">
       <div class="card"><div class="card-head"><h3>Capital invertido<span class="sub">Coste de las posiciones abiertas a lo largo del tiempo</span></h3></div>
         <div class="chart" id="chInvested"></div></div>
@@ -1179,11 +1208,96 @@
   }
 
   const opsCountText = (n) => `${n} ${n === 1 ? 'operación' : 'operaciones'}`;
+  const opsTabs = () => `<div class="toolbar"><div class="seg" id="opsTabs">${[['', 'Inversiones'], ['props', 'Cuentas de fondeo']].map(([k, l]) => `<button data-tab="${k}" class="${(S.ui.opsTab || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  const PROP_LABEL = { pay: 'Pago', fee: 'Gasto', refund: 'Devolución' };
+  /** Pagos de empresas de fondeo (prop firms), con las cuotas de las pruebas y otros gastos. */
+  function viewProps() {
+    const all = S.result.props, years = [...new Set([thisYear(), ...all.map((x) => x.year)])].sort((a, b) => b - a);
+    if (S.ui.propYear === undefined || (S.ui.propYear && !years.includes(+S.ui.propYear))) S.ui.propYear = String(thisYear());
+    const y = S.ui.propYear, list = all.filter((x) => !y || x.year === +y).reverse(), p = FIFO.propReport(list);
+    const buttons = `<button class="btn primary sm" data-prop-new="pay">Añadir pago</button><button class="btn ghost sm" data-prop-new="fee">Añadir gasto</button>`;
+    if (!all.length) return `${opsTabs()}<div class="card empty"><h3>Aquí irán los pagos de tus cuentas de fondeo</h3>
+      <p>Apunta lo que te pague cada empresa de trading y lo que te cuesten las pruebas. Verás lo ganado por año y se añadirá solo a Fiscalidad.</p>
+      <div class="row gap" style="justify-content:center;flex-wrap:wrap;margin-top:14px">${buttons}</div></div>`;
+    return `${opsTabs()}
+    <div class="kpis">
+      <div class="kpi hero"><div class="lbl">Ganado ${y ? 'en ' + y : 'en total'}</div><div class="val ${cls(p.cash)}">${M(p.cash, { signed: 1 })}</div><div class="delta muted">antes de impuestos</div></div>
+      <div class="kpi"><div class="lbl">Pagos recibidos</div><div class="val">${M(p.paid + p.refunds)}</div><div class="delta muted">${p.refunds ? `${M(p.refunds)} son cuotas devueltas` : `${list.filter((x) => x.kind === 'pay').length} pagos`}</div></div>
+      <div class="kpi"><div class="lbl">Cuotas y gastos</div><div class="val">${M(p.fees)}</div><div class="delta muted">${p.wh ? `y ${M(p.wh)} retenidos` : `${list.filter((x) => x.kind === 'fee').length} gastos`}</div></div>
+    </div>
+    <div class="card">
+      <div class="toolbar"><div class="seg" id="propYears">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}">${k || 'Todo'}</button>`).join('')}</div><span class="grow"></span>${buttons}</div>
+      ${list.length ? `<div class="table-wrap"><table class="gains-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Empresa</th><th class="num">Importe</th><th class="num">Retención</th><th>Hacienda</th><th class="hide-m">Notas</th></tr></thead>
+        <tbody>${list.map((x) => { const v = x.kind === 'fee' ? -x.amount : x.amount; return `<tr class="click" data-prop="${x.id}"><td>${fd(x.date)}</td><td><span class="pill ${x.kind === 'fee' ? 'sell' : 'dividend'}">${PROP_LABEL[x.kind]}</span></td><td><b>${esc(x.firm || '—')}</b></td>
+          <td class="num ${cls(v)}">${M(v, { signed: 1 })}</td><td class="num">${x.wh ? M(x.wh) : '—'}</td><td class="small muted">${x.kind === 'pay' ? 'Ingreso' : x.ded ? (x.kind === 'fee' ? 'Se resta' : 'Ingreso') : 'No cuenta'}</td><td class="hide-m small muted">${esc(x.notes || '')}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="empty">Nada apuntado en ${y}.</div>`}
+    </div>`;
+  }
+  function bindProps() {
+    $$('#propYears button').forEach((b) => b.addEventListener('click', () => { S.ui.propYear = b.dataset.y; render(); }));
+    $$('[data-prop-new]').forEach((b) => b.addEventListener('click', () => openProp(null, b.dataset.propNew)));
+    $$('[data-prop]').forEach((tr) => tr.addEventListener('click', () => openProp(S.data.props.find((x) => x.id === tr.dataset.prop))));
+  }
+  function openProp(item, kind) {
+    const o = item || { kind: kind || 'pay', date: today() };
+    const last = S.result.props[S.result.props.length - 1], firms = [...new Set(S.result.props.map((x) => x.firm).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const firm = item ? o.firm || '' : (last && last.firm) || '';
+    const d = modal(`<header class="modal-head"><h2>${item ? 'Editar' : 'Cuenta de fondeo'}</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="propForm" class="stack">
+        <div class="grid2">
+          <label class="field"><span>Qué es</span><select name="kind"><option value="pay">Pago recibido</option><option value="fee">Gasto o cuota</option><option value="refund">Cuota devuelta</option></select></label>
+          <label class="field"><span>Fecha</span><input type="date" name="date" value="${esc(o.date)}" required></label>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Empresa</span>${firms.length ? `<select name="firmSel">${firms.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}<option value="">Otra…</option></select>` : ''}
+            <input name="firm" autocomplete="off" placeholder="Nombre" aria-label="Nombre de la empresa"></label>
+          <label class="field"><span>Importe (€)</span><input name="amount" inputmode="decimal" autocomplete="off" value="${toInput(o.amount)}" placeholder="0,00"></label>
+        </div>
+        <p class="hint" data-kind="pay">Pon lo que te pagan antes de comisiones y retenciones. Si cobras en dólares o en cripto, su valor en euros ese día.</p>
+        <label class="field" data-kind="pay"><span>Retención de IRPF (€) <em>(solo si te la descuentan)</em></span><input name="wh" inputmode="decimal" autocomplete="off" value="${toInput(o.wh || '')}" placeholder="0: las empresas extranjeras no suelen retener"></label>
+        <label class="check" data-kind="fee refund"><input type="checkbox" name="ded" ${o.ded ? 'checked' : ''}> <span id="propDed"></span></label>
+        <label class="field"><span>Notas</span><input name="notes" autocomplete="off" value="${esc(o.notes || '')}"></label>
+        <footer class="modal-foot">${item ? '<button type="button" class="btn danger ghost" id="propDel">Eliminar</button>' : ''}<span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></footer>
+      </form>`);
+    const f = $('#propForm', d);
+    f.kind.value = o.kind;
+    if (f.firmSel) f.firmSel.value = firms.includes(firm) ? firm : '';
+    f.firm.value = firms.includes(firm) ? '' : firm;
+    const paint = () => {
+      $$('[data-kind]', f).forEach((el) => el.classList.toggle('hidden', !el.dataset.kind.split(' ').includes(f.kind.value)));
+      $('#propDed', f).textContent = f.kind.value === 'fee' ? 'Restarlo en Hacienda. Márcalo solo si estás dado de alta en la actividad y tienes factura.' : 'La cuota la había restado en Hacienda, así que la devolución cuenta como ingreso.';
+      if (f.firmSel) f.firm.classList.toggle('hidden', !!f.firmSel.value);
+    };
+    f.kind.addEventListener('change', paint);
+    if (f.firmSel) f.firmSel.addEventListener('change', () => { paint(); if (!f.firmSel.value) f.firm.focus(); });
+    paint();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const kind = f.kind.value, amount = pnEur(f.amount.value), wh = kind === 'pay' ? pnEur(f.wh.value) || 0 : 0;
+      if (!f.date.value) return toast('Indica la fecha.', true);
+      if (!(amount > 0)) return toast('Escribe el importe, sin signo.', true);
+      if (wh < 0 || wh > amount) return toast('La retención no puede ser mayor que el pago.', true);
+      const row = { id: item ? item.id : uid(), date: f.date.value, kind, firm: (f.firmSel && f.firmSel.value) || f.firm.value.trim(), amount, wh, ded: kind !== 'pay' && f.ded.checked, notes: f.notes.value.trim() };
+      const list = S.data.props || (S.data.props = []);
+      if (item) list[list.findIndex((x) => x.id === item.id)] = row; else list.push(row);
+      if (S.ui.propYear) S.ui.propYear = row.date.slice(0, 4);
+      closeModal(); commit(); toast('Guardado');
+    });
+    const del = $('#propDel', d);
+    if (del) del.addEventListener('click', async () => {
+      closeModal();
+      if (await confirmBox('Eliminar', `<p>¿Eliminar ${o.kind === 'pay' ? 'el pago' : o.kind === 'fee' ? 'el gasto' : 'la devolución'} de ${M(o.amount)} del ${fd(o.date)}?</p>`, 'Eliminar', true)) {
+        S.data.props = S.data.props.filter((x) => x.id !== o.id); commit(); toast('Eliminado');
+      }
+    });
+  }
+
   function viewOperaciones() {
+    if (S.ui.opsTab === 'props') return viewProps();
     const f = S.ui.opsFilter, defs = opsFilterDefs();
     for (const k of Object.keys(defs)) f[k] = f[k].filter((v) => defs[k].options.some(([o]) => o === v)); // activos ya borrados
     const ops = filteredOps();
-    return `<div class="card">
+    return `${opsTabs()}<div class="card">
       <div class="toolbar">
         <input type="search" id="fQ" placeholder="Buscar ticker, nombre, notas…" value="${esc(f.q)}">
         ${Object.entries(defs).map(([k, d]) => multiSelect(k, d)).join('')}
@@ -1196,6 +1310,8 @@
     </div>`;
   }
   afterRender.operaciones = () => {
+    $$('#opsTabs button').forEach((b) => b.addEventListener('click', () => { S.ui.opsTab = b.dataset.tab; render(); }));
+    if (S.ui.opsTab === 'props') { bindProps(); return; }
     const f = S.ui.opsFilter, defs = opsFilterDefs();
     // Solo se repinta la tabla: el desplegable sigue abierto y el buscador no pierde el cursor
     const update = () => {
@@ -1250,7 +1366,9 @@
   function taxTotal() {
     const all = Object.values(S.tax).sort((a, b) => a.year - b.year);
     const t = { pending: all.length ? all[all.length - 1].pending : [] };
-    for (const k of ['salesCount', 'divCount', 'gains', 'losses', 'netGains', 'gp', 'etc', 'divGross', 'divFees', 'whES', 'ddi', 'compCurrent', 'compPrev', 'base', 'cuota', 'result']) t[k] = all.reduce((s, r) => s + r[k], 0);
+    for (const k of ['salesCount', 'divCount', 'gains', 'losses', 'netGains', 'gp', 'etc', 'divGross', 'divFees', 'whES', 'ddi', 'compCurrent', 'compPrev', 'base', 'cuota', 'result', 'total']) t[k] = all.reduce((s, r) => s + r[k], 0);
+    const props = all.filter((r) => r.prop).map((r) => r.prop);
+    t.prop = props.length ? Object.fromEntries(Object.keys(props[0]).map((k) => [k, props.reduce((s, p) => s + p[k], 0)])) : null;
     return t;
   }
   function viewFiscalAll(years) {
@@ -1266,7 +1384,9 @@
       comp(t) > 0.005 && ['Pérdidas aplicadas', (r) => (comp(r) ? M(-comp(r)) : '—')],
       ['Base del ahorro', (r) => M(r.base)], ['Cuota', (r) => M(r.cuota)],
       ded(t) > 0.005 && ['Retenciones y deducción', (r) => (ded(r) ? M(-ded(r)) : '—')],
-      ['Renta', (r) => `<b>${M(r.result)}</b>`],
+      t.prop && ['Fondeo, neto', (r) => (r.prop ? M(r.prop.net, { signed: 1 }) : '—')],
+      t.prop && ['Impuesto del fondeo', (r) => (r.prop ? M(r.prop.result) : '—')],
+      ['Renta', (r) => `<b>${M(r.total)}</b>`],
     ].filter(Boolean);
     const cells = (r, tag) => cols.map(([, f, c]) => `<${tag} class="num ${c ? c(r) : ''}">${f(r)}</${tag}>`).join('');
     const gs = Object.entries(groups);
@@ -1276,7 +1396,7 @@
       <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(t.gains)}</div><div class="delta muted">${t.salesCount} ventas en total</div></div>
       <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(t.losses)}</div><div class="delta muted">${pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar'}</div></div>
       ${t.divCount ? `<div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(t.divGross)}</div><div class="delta muted">${t.divCount} cobros</div></div>` : ''}
-      <div class="kpi"><div class="lbl">Renta estimada, suma de años</div><div class="val">${M(t.result)}</div><div class="delta muted">${t.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
+      <div class="kpi"><div class="lbl">Renta estimada, suma de años</div><div class="val">${M(t.total)}</div><div class="delta muted">${t.prop ? `inversiones ${M(t.result)} · fondeo ${M(t.prop.result)}` : t.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
     </div>
     <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Año por año<span class="sub">Haz clic en un año para ver su detalle</span></h3></div>
       <div class="table-wrap"><table class="gains-table"><thead><tr><th>Año</th>${cols.map(([h]) => `<th class="num">${h}</th>`).join('')}</tr></thead>
@@ -1296,6 +1416,7 @@
     const b = FIFO.taxBoxes(S.result, y);
     const sales = S.result.sales.filter((s) => s.year === y), divs = S.result.dividends.filter((d) => d.year === y);
     const transfers = (S.result.transfers || []).filter((t) => +t.date.slice(0, 4) === y);
+    const pr = r.prop, props = S.result.props.filter((x) => x.year === y);
     const box = (n) => `<span class="box">${n}</span>`;
     const sum = (rows, k) => rows.reduce((t, x) => t + x[k], 0);
     const opt = (v) => (v > 0.005 ? M(v) : '—');
@@ -1333,6 +1454,19 @@
     if (r.whES > 0.005 || r.whOrigin > 0.005) out.push(card('Retenciones de dividendos', 'Lo que ya pagaste',
       `<div class="tax-lines">${r.whES > 0.005 ? `<div class="tax-line"><span>${box('0597')} Retenido en España</span><b>${M(r.whES)}</b></div>` : ''}
       ${r.whOrigin > 0.005 ? `<div class="tax-line"><span>Impuesto pagado en el extranjero</span><b>${M(r.whOrigin)}</b></div><div class="tax-line"><span>${box('0588')} Deducción por doble imposición (estimada)</span><b>${M(r.ddi)}</b></div>` : ''}</div>`));
+    if (pr) {
+      const row = (n, l, v) => `<div class="tax-line"><span>${box(n)} ${l}</span><b>${M(v)}</b></div>`;
+      out.push(card('Cuentas de fondeo', 'Rendimientos de actividades económicas en estimación directa (apartado D1)', `<div class="tax-lines">
+        <div class="tax-line"><span>${box('0168')} Modalidad</span><b>S (simplificada)</b></div>
+        ${row('0171', 'Ingresos de explotación: los pagos recibidos', pr.paid)}
+        ${pr.refundsTax ? row('0178', 'Otros ingresos: cuotas devueltas', pr.refundsTax) : ''}
+        ${row('0202', 'Otros servicios exteriores: cuotas y gastos', pr.feesDed)}
+        ${row('0222', 'Gastos de difícil justificación (5 %, máximo 2.000 €)', pr.hard)}
+        ${row('0224', 'Rendimiento neto', pr.net)}
+        ${pr.wh ? row('0599', 'Retenciones de actividades económicas', pr.wh) : ''}</div>
+        <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Empresa</th><th class="num">Importe</th><th class="num">Retención</th></tr></thead><tbody>${props.map((x) => `<tr><td>${fd(x.date)}</td><td>${PROP_LABEL[x.kind]}${x.kind !== 'pay' && !x.ded ? ' <span class="faint small">(no se incluye)</span>' : ''}</td><td>${esc(x.firm || '—')}</td><td class="num">${M(x.amount)}</td><td class="num">${opt(x.wh)}</td></tr>`).join('')}</tbody></table></div>`,
+        `Va en la base general, según la consulta vinculante V1722-23 de Tributos. Si presentaste el modelo 130 cada trimestre, lo que pagaste se resta en ${box('0604')}. Se cuenta por la fecha de cobro: para hacerlo así hay que marcar ${box('0169')}. El epígrafe del IAE ${box('0167')} es el de tu alta en Hacienda.`));
+    }
     const pend = r.pending.reduce((t, p) => t + p.amount, 0);
     const line = (n, l, v, o) => `<div class="tax-line"><span>${n ? box(n) + ' ' : ''}${l}</span><b>${M(v, o)}</b></div>`;
     const check = card('Para comprobar', 'Renta Web lo calcula solo. Si solo tienes estas inversiones, debería salirte casi igual',
@@ -1343,6 +1477,7 @@
         ${r.compPrev > 0.005 ? line('', 'Pérdidas de años anteriores aplicadas', -r.compPrev) : ''}
         ${line('0460', 'Base imponible del ahorro', r.base)}
         ${line('', 'Impuesto estimado por estas inversiones', r.cuota)}
+        ${pr ? line('', 'Impuesto estimado por las cuentas de fondeo', pr.tax) : ''}
       </div>`, pend > 0.005 ? `Pérdidas que te quedan para los años siguientes: ${r.pending.map((p) => `${M(p.amount)} de ${p.year} (hasta ${p.expires})`).join(', ')}. Comprueba que aparecen en la declaración: si no, no podrás usarlas.` : 'Los intereses de cuentas no están en la app: súmalos aparte.');
     const alerts = [];
     if (today() < `${y + 1}-03-01`) alerts.push(['warn', '!', `${y === thisYear() ? `El año ${y} aún no ha terminado: esto es un borrador. ` : ''}Genera el informe definitivo a partir del 1 de marzo de ${y + 1}: si recompras algo en los dos meses siguientes a venderlo con pérdidas, esa pérdida se aplaza.`]);
@@ -1408,11 +1543,40 @@
     };
   }
 
+  /** Cuentas de fondeo en Fiscalidad: paso a paso y con el sueldo, que decide cuánto se paga. */
+  function propTaxCard(y, r) {
+    const p = r.prop, known = Object.keys(S.data.settings.otherBase || {}).length > 0;
+    const line = (label, value, text, kind) => `<div class="tax-line ${kind || ''}"><span>${label}<small class="why">${text}</small></span><b>${value}</b></div>`;
+    const rate = p.net > 0.005 && p.tax > 0.005 ? (p.tax / p.net * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : '';
+    const out = p.fees - p.feesDed;
+    return `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Cuentas de fondeo ${y}<span class="sub">Van aparte de tus inversiones: Hacienda los trata como el trabajo de un profesional</span></h3></div>
+      <p class="hint tax-boxes">Estos pagos no van a los cajones 1 y 2. Se suman a tu <b>sueldo</b> y pagan según lo que ganes en total. Las pérdidas de tus inversiones no los tapan.</p>
+      <div class="tax-lines">
+        ${line('Ingresos', M(p.income), `Lo que te han pagado${p.refundsTax ? ', más las cuotas devueltas que habías restado' : ''}.`)}
+        ${line('Gastos que se restan', M(-p.feesDed), out > 0.005 ? `Hay ${M(out)} de gastos que no se restan porque no los has marcado como deducibles.` : 'Cuotas de las pruebas y otros gastos marcados como deducibles.')}
+        ${line('Gastos de difícil justificación', M(-p.hard), 'Un 5 % que Hacienda te deja restar sin facturas, con un máximo de 2.000 € al año.')}
+        ${line('Rendimiento neto', M(p.net), 'La cantidad que se suma a tu sueldo.')}
+        ${line('Impuesto', M(p.tax), rate ? `Lo que sube tu Renta por estos pagos: un ${rate} de lo neto.` : p.tax < -0.005 ? 'Este año has gastado más de lo cobrado: esa pérdida baja lo que pagas por tu sueldo.' : p.net > 0.005 ? 'Con estos ingresos no llegas al mínimo a partir del que se paga.' : 'Sin beneficio, no hay impuesto que pagar por estos pagos.')}
+        ${p.wh ? line('Retenciones', M(-p.wh), 'Lo que ya te descontaron al pagarte.') : ''}
+        ${line('Resultado', M(p.result), 'Si pagas el modelo 130 cada trimestre, lo pagado se resta de aquí.', 'total')}
+      </div>
+      <label class="field" style="max-width:340px;margin-top:14px"><span>Tus otros ingresos de ${y} (€)</span><input id="otherBase" inputmode="decimal" autocomplete="off" value="${known ? toInput(p.other) : ''}" placeholder="p. ej. 22000"></label>
+      <p class="hint">Pon la «base liquidable general» de tu última Renta (casilla 0505), que es más o menos tu sueldo menos la Seguridad Social y las reducciones.</p>
+      ${known ? '' : '<div class="alert warn"><span class="ico">!</span><div>Está calculado como si no tuvieras sueldo ni otros ingresos. Si los tienes, pagarás más: rellena la casilla de arriba.</div></div>'}
+      <details class="words"><summary>¿Qué tengo que hacer cuando empiece a cobrar?</summary><dl>
+        <dt>Darte de alta</dt><dd>Son ingresos de una actividad profesional: hay que darse de alta en Hacienda (modelo 036) y mirar si te toca pagar autónomos, que depende de si lo haces de forma habitual.</dd>
+        <dt>Cada trimestre</dt><dd>Normalmente, el modelo 130: adelantas un 20 % del beneficio, que luego se resta en la Renta.</dd>
+        <dt>Facturas</dt><dd>Una por cada pago. A una empresa de otro país suele ir sin IVA; si es de la Unión Europea, hay trámites añadidos.</dd>
+        <dt>Antes del primer cobro</dt><dd>Habla con un gestor: son pasos fáciles de hacer mal y las multas cuestan más que la consulta.</dd></dl></details>
+      <p class="disclaimer">Según la consulta vinculante V1722-23 de Tributos: rendimiento de actividad económica, en la base general, tanto si la cuenta es simulada como real. Impuesto calculado con una escala orientativa del 19 % al 47 % y el mínimo personal de 5.550 €: cada comunidad tiene la suya. No incluye la cuota de autónomos, que también se resta.</p>
+    </div>`;
+  }
+
   function viewFiscal() {
-    const years = Object.keys(S.tax).map(Number).filter((y) => S.tax[y].salesCount || S.tax[y].divCount || y === thisYear()).sort((a, b) => b - a);
+    const years = Object.keys(S.tax).map(Number).filter((y) => hasTax(S.tax[y]) || y === thisYear()).sort((a, b) => b - a);
     if (!years.length) return emptyState_html('Sin datos fiscales', 'Cuando registres ventas o dividendos verás aquí lo que declarar.');
     if (S.ui.taxYear === 'all') return viewFiscalAll(years);
-    if (!S.ui.taxYear || !S.tax[S.ui.taxYear]) S.ui.taxYear = years.includes(thisYear()) && (S.tax[thisYear()].salesCount || S.tax[thisYear()].divCount) ? thisYear() : years.find((y) => S.tax[y].salesCount || S.tax[y].divCount) || years[0];
+    if (!S.ui.taxYear || !S.tax[S.ui.taxYear]) S.ui.taxYear = years.includes(thisYear()) && hasTax(S.tax[thisYear()]) ? thisYear() : years.find((y) => hasTax(S.tax[y])) || years[0];
     const y = S.ui.taxYear;
     const r = S.tax[y];
     if (S.ui.taxDoc) return viewRenta(y, r);
@@ -1445,7 +1609,7 @@
       <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(r.gains)}</div><div class="delta muted">${sales.filter((s) => s.computable > 0).length} ventas</div></div>
       <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(r.losses)}</div><div class="delta muted">${r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas'}</div></div>
       <div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(r.divGross)}</div><div class="delta muted">${divs.length} cobros</div></div>
-      <div class="kpi hero"><div class="lbl">Resultado estimado de la Renta</div><div class="val ${r.result > 0.005 ? '' : 'pos'}">${M(r.result)}</div><div class="delta muted">${r.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
+      <div class="kpi hero"><div class="lbl">Resultado estimado de la Renta</div><div class="val ${r.total > 0.005 ? '' : 'pos'}">${M(r.total)}</div><div class="delta muted">${r.prop ? `inversiones ${M(r.result)} · fondeo ${M(r.prop.result)}` : r.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
     </div>
     <div class="grid-2b">
       <div class="card"><div class="card-head"><h3>Cálculo estimado ${y}<span class="sub">Lo que pagarías por estas inversiones, paso a paso</span></h3></div>
@@ -1481,6 +1645,7 @@
       </tbody></table></div>` : '<p class="muted">No hay dividendos este año.</p>'}
       </div>
     </div>
+    ${r.prop ? propTaxCard(y, r) : ''}
     ${transfers.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Traspasos entre fondos ${y}<span class="sub">No tributan: el fondo de destino hereda el coste y las fechas de compra originales</span></h3></div>
       <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Origen → destino</th><th class="num">Participaciones</th><th class="num">Coste traspasado</th><th class="num">Valor</th><th class="num">Plusvalía aplazada</th></tr></thead><tbody>
       ${transfers.map((t) => `<tr><td>${fd(t.date)}${t.dateIn !== t.date ? ` <span class="faint small">→ ${fd(t.dateIn)}</span>` : ''}</td><td><b>${esc(t.from)}</b> → <b>${esc(t.to)}</b></td><td class="num">${qf(+t.qtyOut.toFixed(6))} → ${qf(+t.qtyIn.toFixed(7))}</td><td class="num">${M(t.cost)}</td><td class="num">${t.value ? M(t.value) : '—'}</td><td class="num ${cls(t.latent)}">${t.latent !== null ? M(t.latent, { signed: 1 }) : '—'}</td></tr>`).join('')}
@@ -1492,6 +1657,13 @@
   afterRender.fiscal = () => {
     $$('#yearSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.taxYear = b.dataset.year === 'all' ? 'all' : +b.dataset.year; render(); }));
     $$('[data-year-row]').forEach((tr) => tr.addEventListener('click', () => { S.ui.taxYear = +tr.dataset.yearRow; render(); window.scrollTo(0, 0); }));
+    const ob = $('#otherBase');
+    if (ob) ob.addEventListener('change', () => {
+      const v = pnEur(ob.value), all = { ...(S.data.settings.otherBase || {}) };
+      if (ob.value.trim() && !(v >= 0)) { toast('Escribe una cantidad en euros.', true); return; }
+      if (ob.value.trim()) all[S.ui.taxYear] = v; else delete all[S.ui.taxYear];
+      S.data.settings.otherBase = all; commit();
+    });
     const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
     on('#taxDoc', () => { S.ui.taxDoc = true; render(); window.scrollTo(0, 0); });
     on('#docBack', () => { S.ui.taxDoc = false; render(); window.scrollTo(0, 0); });
@@ -1499,8 +1671,8 @@
     const csv = $('#taxCsv');
     if (csv) csv.addEventListener('click', () => {
       const y = S.ui.taxYear;
-      if (y === 'all') { download('fiscal-todos.csv', CSV.exportTax('de todos los años', S.result.sales, S.result.dividends, taxTotal()), 'text/csv;charset=utf-8'); return; }
-      download(`fiscal-${y}.csv`, CSV.exportTax(y, S.result.sales.filter((s) => s.year === y), S.result.dividends.filter((d) => d.year === y), S.tax[y]), 'text/csv;charset=utf-8');
+      if (y === 'all') { download('fiscal-todos.csv', CSV.exportTax('de todos los años', S.result.sales, S.result.dividends, taxTotal(), S.result.props), 'text/csv;charset=utf-8'); return; }
+      download(`fiscal-${y}.csv`, CSV.exportTax(y, S.result.sales.filter((s) => s.year === y), S.result.dividends.filter((d) => d.year === y), S.tax[y], S.result.props.filter((x) => x.year === y)), 'text/csv;charset=utf-8');
     });
     $$('[data-expand]').forEach((tr) => tr.addEventListener('click', () => {
       const id = tr.dataset.expand;
@@ -1647,6 +1819,7 @@
       <div class="card"><div class="card-head"><h3>Datos</h3></div>
         <div class="kv"><span class="muted">Activos</span><b>${S.data.assets.length}</b></div>
         <div class="kv"><span class="muted">Operaciones</span><b>${S.data.ops.length}</b></div>
+        ${S.result.props.length ? `<div class="kv"><span class="muted">Apuntes de cuentas de fondeo</span><b>${S.result.props.length}</b></div>` : ''}
         <div class="kv"><span class="muted">Guardado</span><b>${S.demo ? 'No (demo)' : ghReady() ? 'Cifrado aquí y online' : 'Cifrado en este navegador'}</b></div>
         <div class="btns" style="margin-top:12px"><button class="btn danger sm" id="wipeBtn" ${S.demo ? 'disabled' : ''}>Borrar todas las operaciones</button></div>
       </div>
@@ -1711,8 +1884,8 @@
     $('#autoLock').addEventListener('change', (e) => { st.autoLockMin = +e.target.value; commit(); resetIdle(); });
     $('#changePw').addEventListener('click', changePassword);
     $('#wipeBtn').addEventListener('click', async () => {
-      const ok = await confirmBox('Borrar todo', `<p>Se eliminarán <b>${S.data.ops.length} operaciones y ${S.data.assets.length} activos</b>. Descarga antes una copia si tienes dudas. No se puede deshacer.</p>`, 'Borrar todo', true);
-      if (ok) { S.data.ops = []; S.data.assets = []; commit(); toast('Datos borrados'); }
+      const ok = await confirmBox('Borrar todo', `<p>Se eliminarán <b>${S.data.ops.length} operaciones y ${S.data.assets.length} activos</b>${S.result.props.length ? `, y también <b>${S.result.props.length} apuntes de cuentas de fondeo</b>` : ''}. Descarga antes una copia si tienes dudas. No se puede deshacer.</p>`, 'Borrar todo', true);
+      if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; commit(); toast('Datos borrados'); }
     });
   };
 
@@ -2195,7 +2368,7 @@
   /* ===================== Eventos globales ===================== */
   function bindGlobal() {
     window.addEventListener('hashchange', () => { if (S.data) route(); });
-    $('#addOpBtn').addEventListener('click', () => openOp(null));
+    $('#addOpBtn').addEventListener('click', () => (S.view === 'operaciones' && S.ui.opsTab === 'props' ? openProp(null, 'pay') : openOp(null)));
     $('#lockBtn').addEventListener('click', lock);
     $('#pricesBtn').addEventListener('click', refreshPrices);
     $('#themeBtn').addEventListener('click', () => {
