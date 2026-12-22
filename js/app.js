@@ -132,8 +132,22 @@
   const assetColor = (a) => PALETTE[Math.max(0, S.data.assets.indexOf(a)) % PALETTE.length];
   const badge = (a) => `<span class="tk-badge" style="background:${assetColor(a)}">${esc((a.ticker || '?').slice(0, 4))}</span>`;
 
+  /** Precio vigente: el más reciente entre el escrito a mano y el automático de Yahoo Finance. */
+  function priceOf(a) {
+    const q = a.yahoo && S.quotes && S.quotes.precios[a.yahoo];
+    if (q && q.p > 0 && q.m === a.currency && (!a.price || !a.priceDate || q.f > a.priceDate)) return { price: q.p, date: q.f, auto: true };
+    return { price: a.price, date: a.price ? a.priceDate : null, auto: false };
+  }
+  /** «auto · 21/12» bajo el precio; en naranja si tiene más de una semana. */
+  function priceNote(a) {
+    const p = priceOf(a);
+    if (!p.price || !p.date) return '';
+    const old = Date.now() - Date.parse(p.date) > 8 * 864e5;
+    return `<span class="price-note ${old ? 'old' : ''}" title="${p.auto ? 'Precio de Yahoo Finance' : 'Precio escrito a mano o importado'} del ${fd(p.date)}">${p.auto ? 'auto' : 'manual'} · ${fd(p.date).slice(0, old ? 10 : 5)}</span>`;
+  }
+
   function recompute() {
-    S.result = FIFO.compute(S.data, { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates });
+    S.result = FIFO.compute(S.data, { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates, priceOf });
     S.tax = FIFO.taxReport(S.result, { untilYear: thisYear() });
   }
 
@@ -142,6 +156,7 @@
     recompute();
     render();
     scheduleSave();
+    scheduleCodes();
   }
 
   let saveTimer = null;
@@ -297,6 +312,73 @@
     return true;
   }
 
+  /* ---------------- Precios automáticos ----------------
+   * Una tarea diaria del repositorio privado (precios/precios.yml) lee `precios/activos.json` {ticker: código de Yahoo}
+   * y deja los precios en la rama «precios». Aquí se leen y se mantiene la lista al día. Nunca se envían cantidades. */
+  const quotesCfg = () => Object.assign({}, ghCfg(), { path: 'precios.json', branch: 'precios' });
+  const codesCfg = () => Object.assign({}, ghCfg(), { path: 'precios/activos.json' });
+  const yahooCodes = () => Object.fromEntries(S.data.assets.filter((a) => a.yahoo).map((a) => [a.ticker, a.yahoo]).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
+  const sameCodes = (x, y) => JSON.stringify(Object.entries(x).sort()) === JSON.stringify(Object.entries(y).sort());
+  const typing = () => { const e = document.activeElement; return !!(e && /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && $('#view').contains(e)); };
+
+  async function cachedQuotes(session) {
+    const v = Vault.Store.quotes();
+    try { return v ? await session.decrypt(v) : null; } catch (e) { return null; } // de otra contraseña: se piden de nuevo
+  }
+  /** Trae los precios. `fresh`: la cartera abierta es la última versión, así que se pueden completar códigos. */
+  async function syncPrices(fresh) {
+    if (!ghReady() || S.demo || !S.session) return;
+    const session = S.session;
+    let quotes, codes;
+    try { [quotes, codes] = await Promise.all([Vault.GitHub.get(quotesCfg()), Vault.GitHub.get(codesCfg())]); }
+    catch (e) { return; } // sin conexión: siguen los últimos precios conocidos, con su fecha
+    if (S.session !== session) return;
+    const before = JSON.stringify(S.quotes);
+    if (quotes && quotes.vault && quotes.vault.precios) {
+      S.quotes = quotes.vault;
+      session.encrypt(S.quotes).then((v) => { if (S.session === session) Vault.Store.saveQuotes(v); });
+    }
+    let adopted = 0;
+    if (fresh && !S.syncing) {
+      const map = (codes && codes.vault) || {};
+      for (const a of S.data.assets) if (a.yahoo === undefined && map[a.ticker]) { a.yahoo = map[a.ticker]; adopted++; }
+      S.codes = { sha: codes ? codes.sha : undefined, map };
+    }
+    if (adopted) return commit();
+    if (JSON.stringify(S.quotes) !== before) { recompute(); if (!typing()) render(); }
+    scheduleCodes();
+  }
+
+  let codesTimer = null;
+  /** Si cambió algún código de Yahoo, actualiza la lista del repositorio privado (después de guardar la cartera). */
+  function scheduleCodes() {
+    clearTimeout(codesTimer); codesTimer = null;
+    if (S.demo || !S.codes || !ghReady() || sameCodes(yahooCodes(), S.codes.map)) return;
+    codesTimer = setTimeout(pushCodes, 2500);
+  }
+  async function pushCodes() {
+    codesTimer = null;
+    if (!S.session || !S.codes) return;
+    if (S.syncing || S.dirty || syncTimer) return scheduleCodes(); // GitHub no admite dos subidas a la vez
+    const map = yahooCodes(), session = S.session;
+    const added = Object.values(map).some((c) => !Object.values(S.codes.map).includes(c));
+    const ok = await syncing('Guardando online…', async () => {
+      let sha;
+      try { sha = await Vault.GitHub.put(codesCfg(), map, S.codes.sha, 'Lista de precios actualizada'); }
+      catch (e) {
+        if (![409, 422].includes(e.status)) throw e;
+        const now = await Vault.GitHub.get(codesCfg());
+        sha = await Vault.GitHub.put(codesCfg(), map, now ? now.sha : undefined, 'Lista de precios actualizada');
+      }
+      if (S.session === session) { S.codes = { sha, map }; syncedBadge(); }
+      return true;
+    });
+    if (ok && added && S.session === session) {
+      toast('Código guardado. Su precio llegará en un par de minutos.');
+      setTimeout(() => { if (S.session === session) syncPrices(); }, 120000);
+    }
+  }
+
   /** Dos versiones distintas: elige la persona. La versión local descartada se descarga como copia. */
   async function resolveConflict(remote) {
     const when = (at) => new Date(at).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
@@ -359,7 +441,8 @@
   async function start(session, data, opts) {
     opts = opts || {};
     S.session = session; S.demo = !!opts.demo; S.data = migrate(data);
-    S.lastVault = opts.vault || null; S.ghSha = null;
+    S.lastVault = opts.vault || null; S.ghSha = null; S.codes = null;
+    S.quotes = S.demo ? null : await cachedQuotes(session);
     $('#lock').classList.add('hidden');
     $('#app').classList.remove('hidden');
     $('#demoBanner').classList.toggle('hidden', !S.demo);
@@ -368,12 +451,13 @@
     refreshBadge();
     route();
     resetIdle();
-    if (!S.demo && ghReady() && !opts.skipPull) ghPull();
+    if (!S.demo && ghReady()) (opts.skipPull ? Promise.resolve(true) : ghPull()).then(syncPrices);
   }
 
   function lock() {
     flush();
-    clearTimeout(syncTimer); syncTimer = null;
+    clearTimeout(syncTimer); syncTimer = null; clearTimeout(codesTimer); codesTimer = null;
+    S.quotes = null; S.codes = null;
     S.accessCfg = null; S.dirty = false;
     S.session = null; S.data = null; S.result = null; S.tax = null; S.demo = false;
     $('#view').innerHTML = '';
@@ -642,6 +726,12 @@
         out.push(['warn', '!', `Tus datos solo están en este navegador${lb ? ' y tu última copia es de hace más de 30 días' : ''}. Haz una <a href="#ajustes">copia de seguridad</a> o activa la <a href="#ajustes">cartera online</a>.`]);
       }
     }
+    const openAssets = t.open.map((p) => p.asset);
+    const mism = openAssets.filter((a) => { const q = a.yahoo && S.quotes && S.quotes.precios[a.yahoo]; return q && q.m !== a.currency; });
+    for (const a of mism) out.push(['warn', '!', `El código de Yahoo de <b>${esc(a.ticker)}</b> cotiza en ${esc(S.quotes.precios[a.yahoo].m)}, pero el activo está en ${esc(a.currency)}: no se usa su precio. Cambia el código en <a href="#activos">Activos</a>.`]);
+    const failed = S.quotes ? openAssets.filter((a) => a.yahoo && (S.quotes.errores || []).includes(a.yahoo)) : [];
+    if (failed.length) out.push(['warn', '!', `Yahoo Finance no dio precio de ${failed.map((a) => `<b>${esc(a.ticker)}</b>`).join(', ')}. Se usa el último conocido.`]);
+    if (S.quotes && Date.now() - Date.parse(S.quotes.generado) > 3 * 864e5) out.push(['warn', '!', `Los precios automáticos no se actualizan desde el ${fd(S.quotes.generado.slice(0, 10))}. Revisa la pestaña «Actions» de tu repositorio privado.`]);
     if (!out.length) out.push(['ok', '✓', 'Todo en orden.']);
     return out.map(([k, i, h]) => `<div class="alert ${k}"><span class="ico">${i}</span><div>${h}</div></div>`).join('');
   }
@@ -664,7 +754,7 @@
         <td class="num">${p.open ? qf(p.qty) : '<span class="pill">Cerrada</span>'}</td>
         <td class="num">${p.open ? M(p.avgCost) : '—'}</td>
         <td class="num">${p.open ? M(p.cost) : '—'}</td>
-        <td class="num">${p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(a.price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>` : ''}</td>
+        <td class="num">${p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(priceOf(a).price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>${priceNote(a)}` : ''}</td>
         <td class="num">${p.open ? (p.value !== null ? M(p.value) : '<span class="faint">—</span>') : '—'}</td>
         <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : ''}</td>
@@ -684,7 +774,7 @@
         ${brokers.length > 1 ? `<div class="seg" id="brokerSeg"><button data-b="" class="${S.ui.broker ? '' : 'on'}">Todos</button>${brokers.map((b) => `<button data-b="${esc(b)}" class="${S.ui.broker === b ? 'on' : ''}">${esc(b)}</button>`).join('')}</div>` : ''}
         <label class="check"><input type="checkbox" id="showClosed" ${S.ui.showClosed ? 'checked' : ''}> Mostrar cerradas</label>
         <span class="grow"></span>
-        <span class="faint small">Escribe el precio actual y pulsa Intro. Haz clic en una fila para ver sus lotes FIFO.</span>
+        <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance; si escribes uno, vale hasta que llegue otro más nuevo.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
       </div>
       ${list.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Coste medio</th><th class="num">Invertido</th><th class="num">Precio actual</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Peso</th><th class="num hide-m">Realizado</th><th class="num hide-m">Dividendos</th></tr></thead>
@@ -700,7 +790,8 @@
       const save = () => {
         const a = assetById(inp.dataset.price);
         const v = pn(inp.value);
-        if (v === a.price || (v === null && !a.price)) return;
+        const now = priceOf(a);
+        if (inp.value === toInput(now.price) || (v === null && !a.price)) { inp.value = toInput(now.price); return; }
         a.price = v; a.priceDate = today();
         commit();
       };
@@ -1000,11 +1091,12 @@
     const fx = S.data.settings.fxRates;
     const cards = list.map((a) => {
       const p = pos.get(a.id); const st = state(a);
-      const dist = a.target && a.price ? a.price / a.target - 1 : null;
+      const price = priceOf(a).price;
+      const dist = a.target && price ? price / a.target - 1 : null;
       return `<div class="card asset-card" data-asset="${a.id}">
         <div class="tk">${badge(a)}<div class="grow"><div class="tk-name">${esc(a.ticker)}</div><div class="tk-sub">${esc(a.name || '')}</div></div>
           ${st === 'open' ? '<span class="pill buy">En cartera</span>' : st === 'closed' ? '<span class="pill">Cerrada</span>' : ''}${a.watch ? ' <span class="pill split">★ Sigo</span>' : ''}</div>
-        <div class="meta"><span class="muted">Precio</span><b>${a.price ? cur(a.price, a.currency) : '—'}</b></div>
+        <div class="meta"><span class="muted">Precio</span><span class="price-cell"><b>${price ? cur(price, a.currency) : '—'}</b>${priceNote(a)}</span></div>
         ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="${dist > 0 ? 'neg' : 'pos'} small">(${pct(dist)})</span></span></div>` : ''}
         ${p && p.open ? `<div class="meta"><span class="muted">Posición</span><span>${qf(p.qty)} acc. · ${M(p.value ?? p.cost)}</span></div>` : ''}
         ${a.notes ? `<div class="notes">${esc(a.notes)}</div>` : ''}
@@ -1165,10 +1257,10 @@
       if (!ghReady()) { toast('Completa usuario, repositorio y token', true); return; }
       if (prev !== JSON.stringify([st.github.owner, st.github.repo, st.github.path, st.github.branch])) Vault.Store.setSynced(null);
       recompute(); await saveLocal(); clearTimeout(syncTimer); syncTimer = null;
-      if (await ghPush()) toast('Cartera guardada online');
+      if (await ghPush()) { toast('Cartera guardada online'); syncPrices(true); }
       if (S.data) render();
     });
-    const pull = $('#ghPull'); if (pull) pull.addEventListener('click', () => ghPull(true));
+    const pull = $('#ghPull'); if (pull) pull.addEventListener('click', () => ghPull(true).then(syncPrices));
     $('#accessBtn').addEventListener('click', () => createAccess());
     const off = $('#ghOff'); if (off) off.addEventListener('click', () => { st.github = {}; S.ghSha = null; clearTimeout(syncTimer); syncTimer = null; Vault.Store.setSynced(null); commit(); refreshBadge(); });
     $('#washRule').addEventListener('change', (e) => { st.washRule = e.target.checked; commit(); });
@@ -1282,7 +1374,7 @@
     f.fx.value = toInput(op ? o.fx : (a && a.currency !== 'EUR' ? S.data.settings.fxRates[a.currency] : ''));
     if (preset.simulate && a) {
       const p = S.result.positions.find((x) => x.assetId === a.id);
-      f.qty.value = toInput(p ? +p.qty.toFixed(6) : ''); f.price.value = toInput(a.price);
+      f.qty.value = toInput(p ? +p.qty.toFixed(6) : ''); f.price.value = toInput(priceOf(a).price);
     }
     $('#brokerList').innerHTML = [...new Set(S.data.ops.map((x) => x.broker).filter(Boolean))].map((b) => `<option value="${esc(b)}">`).join('');
     $('#opDelete').classList.toggle('hidden', !op);
@@ -1460,7 +1552,7 @@
     const a = asset || { currency: 'EUR', type: 'Acción' };
     f.ticker.value = a.ticker || ''; f.name.value = a.name || ''; f.isin.value = a.isin || '';
     f.type.value = a.type || 'Acción'; f.currency.value = a.currency || 'EUR';
-    f.price.value = toInput(a.price); f.target.value = toInput(a.target); f.sector.value = a.sector || '';
+    f.price.value = toInput(priceOf(a).price); f.yahoo.value = a.yahoo || ''; f.target.value = toInput(a.target); f.sector.value = a.sector || '';
     f.watch.checked = !!a.watch; f.notes.value = a.notes || '';
     $('.cur', f).textContent = `(${f.currency.value})`;
     $('#assetDelete').classList.toggle('hidden', !asset);
@@ -1476,12 +1568,14 @@
       if (dup) { e.preventDefault(); toast(`Ya existe un activo con el ticker ${ticker}`, true); return; }
       const data = {
         ticker, name: f.name.value.trim(), isin: f.isin.value.trim().toUpperCase(), type: f.type.value, currency: f.currency.value,
-        price: pn(f.price.value), target: pn(f.target.value), sector: f.sector.value.trim(), watch: f.watch.checked, notes: f.notes.value.trim(),
+        yahoo: f.yahoo.value.trim().toUpperCase(), price: pn(f.price.value), target: pn(f.target.value), sector: f.sector.value.trim(), watch: f.watch.checked, notes: f.notes.value.trim(),
       };
       let a = assetCtx.asset;
       if (a) {
         if (a.currency !== data.currency && S.data.ops.some((o) => o.assetId === a.id)) toast('Ojo: cambiar la divisa no recalcula los tipos de cambio de operaciones ya guardadas', true);
-        if (a.price !== data.price) data.priceDate = today();
+        if (f.price.value === toInput(priceOf(a).price)) delete data.price; // sin tocar: no convierte un precio automático en manual
+        else data.priceDate = today();
+        if (!data.yahoo && a.yahoo === undefined) delete data.yahoo;
         Object.assign(a, data);
       } else {
         a = { id: uid(), ...data, priceDate: data.price ? today() : null };
@@ -1653,7 +1747,7 @@
       if (!S.session || S.demo) return;
       if (document.hidden) { flush(); return; }
       refreshAccess();
-      if (ghReady() && !$('dialog[open]') && Date.now() - lastCheck > 15000) { lastCheck = Date.now(); ghPull(); }
+      if (ghReady() && !$('dialog[open]') && Date.now() - lastCheck > 15000) { lastCheck = Date.now(); ghPull().then(syncPrices); }
     });
     window.addEventListener('beforeunload', (e) => { if (S.dirty && S.session && !S.demo) { persist(); e.preventDefault(); e.returnValue = ''; } });
   }

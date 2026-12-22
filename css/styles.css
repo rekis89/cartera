@@ -203,6 +203,9 @@ tr.closed td { opacity: .6; }
 .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
 .empty h3 { color: var(--text); margin: 0 0 6px; }
 .inline-num { width: 110px; padding: 5px 8px; text-align: right; }
+.price-note { display: block; margin-top: 3px; font-size: 11px; color: var(--faint, var(--muted)); white-space: nowrap; }
+.price-note.old { color: var(--warn); }
+.price-cell { text-align: right; }
 
 /* ---------- Barras de peso ---------- */
 .weights { display: flex; flex-direction: column; gap: 11px; }

@@ -63,6 +63,19 @@ En unos minutos, cualquier dispositivo que abra la web pedirá solo la contrase�
 - **Al cambiar la contraseña** se descarga un `acceso.json` nuevo: súbelo en lugar del anterior.
 - **Cuando la llave caduque**, crea otra, pégala en Ajustes y vuelve a crear y subir `acceso.json`.
 
+## Precios automáticos (Yahoo Finance)
+
+Con la cartera online, una tarea gratuita de GitHub Actions trae los precios dos veces al día. Se configura una vez en el repositorio **privado**:
+
+1. Copia `precios/actualizar.py` de este repositorio a `precios/actualizar.py` del privado, y `precios/precios.yml` a `.github/workflows/precios.yml`.
+2. En la app, edita cada activo y escribe su **código de Yahoo Finance** (`SAP.DE`, `SAN.MC`, `BTC-EUR`…). La app mantiene sola la lista `precios/activos.json`.
+
+- Bajo cada precio ves su fecha y si es «auto» o «manual». Gana el más reciente; si borras el manual, vuelve el automático.
+- El código tiene que cotizar en la divisa del activo. Si no, la app avisa y no usa ese precio.
+- Los fondos publican su valor con unos días de retraso.
+- Yahoo no es un servicio oficial para esto: si falla, se conserva el último precio con su fecha y la app avisa.
+- En el repositorio privado quedan **sin cifrar** los tickers, sus códigos y los precios. Nunca las cantidades ni las operaciones.
+
 ## Seguridad
 
 - Cifrado AES-256-GCM; la clave se deriva de tu contraseña con PBKDF2-SHA256 (600.000 iteraciones). Todo ocurre en tu navegador.

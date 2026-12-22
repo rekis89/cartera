@@ -237,7 +237,7 @@
       const qty = s.lots.reduce((t, l) => t + l.qty, 0);
       const cost = s.lots.reduce((t, l) => t + l.cost, 0);
       const open = qty > (asset.type === 'Cripto' ? 1e-9 : 1e-6); // restos de redondeo = cerrada
-      const price = num(asset.price);
+      const price = num(opts.priceOf ? opts.priceOf(asset).price : asset.price);
       const fxNow = asset.currency && asset.currency !== 'EUR'
         ? num((opts.fxRates || {})[asset.currency]) || num(asset.fxNow) || 0
         : 1;

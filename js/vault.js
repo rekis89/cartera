@@ -6,6 +6,7 @@
   'use strict';
 
   const STORAGE_KEY = 'cartera-fifo/vault';
+  const QUOTES_KEY = 'cartera-fifo/precios'; // últimos precios recibidos, cifrados como la cartera
   const SYNC_KEY = 'cartera-fifo/synced'; // updatedAt de la última versión idéntica aquí y en GitHub
   const ITER = 600000;
   const te = new TextEncoder(), td = new TextDecoder();
@@ -72,7 +73,9 @@
   const Store = {
     load() { try { const s = localStorage.getItem(STORAGE_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; } },
     save(vault) { localStorage.setItem(STORAGE_KEY, JSON.stringify(vault)); },
-    clear() { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SYNC_KEY); },
+    clear() { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SYNC_KEY); localStorage.removeItem(QUOTES_KEY); },
+    quotes() { try { return JSON.parse(localStorage.getItem(QUOTES_KEY)); } catch (e) { return null; } },
+    saveQuotes(v) { try { localStorage.setItem(QUOTES_KEY, JSON.stringify(v)); } catch (e) { /* sin espacio: se volverán a pedir */ } },
     synced() { return localStorage.getItem(SYNC_KEY); },
     setSynced(at) { if (at) localStorage.setItem(SYNC_KEY, at); else localStorage.removeItem(SYNC_KEY); },
   };
@@ -118,9 +121,9 @@
       const text = td.decode(unb64(j.content.replace(/\n/g, '')));
       return { sha: j.sha, vault: JSON.parse(text) };
     },
-    async put(cfg, vault, sha) {
+    async put(cfg, vault, sha, what) {
       const body = {
-        message: `Cartera actualizada ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+        message: `${what || 'Cartera actualizada'} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
         content: b64(te.encode(JSON.stringify(vault))),
       };
       if (sha) body.sha = sha;
