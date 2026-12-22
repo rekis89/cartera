@@ -13,7 +13,7 @@
   const S = {
     session: null, data: null, demo: false, result: null, tax: null, lastVault: null, ghSha: null,
     access: null, accessCfg: null, syncing: false,
-    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, taxDoc: false, gainYear: null, assetSeg: 'all', expanded: new Set(), broker: '' },
+    ui: { opsFilter: { q: '', asset: [], type: [], year: [] }, showClosed: false, taxYear: null, taxDoc: false, gainYear: null, assetSeg: 'all', expanded: new Set(), folded: new Set(), broker: '' },
   };
 
   /* ---------------- Utilidades de formato ---------------- */
@@ -126,15 +126,17 @@
     return d;
   }
   const assetById = (id) => S.data.assets.find((a) => a.id === id);
-  /** Bróker de un activo: el de su última operación que lo indique. */
+  /** Bróker de un activo: el que tiene asociado; si aún no tiene, el de su última operación que lo indique. */
   function assetBroker(id) {
+    const a = assetById(id);
+    if (a && a.broker) return a.broker;
     const ops = FIFO.sortOps(S.data.ops.filter((o) => (o.assetId === id || o.toAssetId === id) && o.broker));
     return ops.length ? ops[ops.length - 1].broker : '';
   }
   /** Brókeres en el orden elegido en Ajustes. Sin orden guardado (o si es nuevo): primero el que más valor tiene
    *  en cartera y, a igualdad, el de la operación más reciente. */
   function brokerOrder() {
-    const info = new Map();
+    const info = new Map(S.data.assets.filter((a) => a.broker).map((a) => [a.broker, { value: 0, last: '' }]));
     for (const o of S.data.ops) if (o.broker) {
       const i = info.get(o.broker) || { value: 0, last: '' };
       if (o.date > i.last) i.last = o.date;
@@ -148,10 +150,30 @@
       const a = info.get(x), b = info.get(y);
       return b.value - a.value || (a.last < b.last ? 1 : a.last > b.last ? -1 : x.localeCompare(y));
     });
-    const saved = (S.data.settings.brokerOrder || []).filter((b) => info.has(b));
+    const saved = S.data.settings.brokerOrder || []; // incluye los añadidos a mano que aún no tienen nada
     const order = [...saved, ...auto.filter((b) => !saved.includes(b))];
-    if (!saved.length && order.length > 1) S.data.settings.brokerOrder = order; // queda fijo con el próximo guardado
+    if (!saved.length && order.length > 1) S.data.settings.brokerOrder = order.slice(); // queda fijo con el próximo guardado
     return order;
+  }
+  const brokerUsed = (b) => S.data.assets.some((a) => assetBroker(a.id) === b) || S.data.ops.some((o) => o.broker === b);
+  /** El nombre tal como ya existe, aunque se escriba con otras mayúsculas. */
+  const sameBroker = (name) => brokerOrder().find((b) => b.toLowerCase() === name.toLowerCase());
+  function addBroker(raw) {
+    const name = String(raw).trim();
+    if (!name) { toast('Escribe el nombre del bróker.', true); return false; }
+    if (sameBroker(name)) { toast(`${sameBroker(name)} ya está en la lista.`, true); return false; }
+    S.data.settings.brokerOrder = [...brokerOrder(), name];
+    commit(); toast('Bróker añadido');
+    return true;
+  }
+  function askBroker() {
+    const d = modal(`<header class="modal-head"><h2>Nuevo bróker</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="brokerForm" class="stack"><label class="field"><span>Nombre</span><input name="name" autocomplete="off" required maxlength="40"></label>
+        <p class="hint">Saldrá en Activos, y podrás elegirlo al crear un activo o apuntar una operación.</p>
+        <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Añadir</button></footer></form>`);
+    const f = $('#brokerForm', d);
+    f.name.focus();
+    f.addEventListener('submit', (e) => { e.preventDefault(); if (addBroker(f.elements.name.value)) closeModal(); });
   }
   const assetColor = (a) => PALETTE[Math.max(0, S.data.assets.indexOf(a)) % PALETTE.length];
   const badge = (a) => `<span class="tk-badge" style="background:${assetColor(a)}">${esc((a.ticker || '?').slice(0, 4))}</span>`;
@@ -216,6 +238,7 @@
   }
 
   function recompute() {
+    for (const a of S.data.assets) if (!a.broker) { const b = assetBroker(a.id); if (b) a.broker = b; } // cada activo queda asociado a su bróker
     S.result = FIFO.compute(S.data, { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates, priceOf });
     S.tax = FIFO.taxReport(S.result, { untilYear: thisYear(), otherBase });
   }
@@ -1080,7 +1103,7 @@
     };
     const dlg = modal(`
       <header class="modal-head"><div class="tk grow">${badge(a)}<div><h2>${esc(a.ticker)} <span class="muted" style="font-weight:400">· ${esc(a.name || '')}</span></h2>
-        <div class="tk-sub">${esc([a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div></div></div>
+        <div class="tk-sub">${esc([assetBroker(a.id), a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div></div></div>
         <button class="icon-btn" data-close>✕</button></header>
       <div class="kpis" style="margin:0">
         <div class="kpi"><div class="lbl">Cantidad</div><div class="val">${qf(p ? p.qty : 0)}</div></div>
@@ -1685,14 +1708,14 @@
   function viewActivos() {
     const pos = new Map(S.result.positions.map((p) => [p.assetId, p]));
     const seg = S.ui.assetSeg;
-    let list = S.data.assets.slice().sort((a, b) => a.ticker.localeCompare(b.ticker));
     const state = (a) => { const p = pos.get(a.id); return p && p.open ? 'open' : p ? 'closed' : 'watch'; };
+    let list = S.data.assets.slice().sort((a, b) => (state(b) === 'open') - (state(a) === 'open') || a.ticker.localeCompare(b.ticker));
     if (seg === 'open') list = list.filter((a) => state(a) === 'open');
     if (seg === 'watch') list = list.filter((a) => a.watch || state(a) === 'watch');
     if (seg === 'closed') list = list.filter((a) => state(a) === 'closed');
     const curs = [...new Set(S.data.assets.map((a) => a.currency).filter((c) => c && c !== 'EUR'))];
     const fx = S.data.settings.fxRates;
-    const cards = list.map((a) => {
+    const card = (a) => {
       const p = pos.get(a.id); const st = state(a);
       const price = priceOf(a).price;
       const dist = a.target && price ? price / a.target - 1 : null;
@@ -1704,22 +1727,41 @@
         ${p && p.open ? `<div class="meta"><span class="muted">Posición</span><span>${qf(p.qty)} acc. · ${M(p.value ?? p.cost)}</span></div>` : ''}
         ${a.notes ? `<div class="notes">${esc(a.notes)}</div>` : ''}
       </div>`;
-    }).join('');
+    };
+    // Un bloque plegable por bróker, en el orden de Ajustes; al final, los activos que aún no tienen
+    const groups = [...brokerOrder(), ''].map((b) => [b, list.filter((a) => assetBroker(a.id) === b)]).filter(([b, l]) => l.length || (b && seg === 'all'));
+    const group = ([b, l]) => {
+      const t = totals(l.map((a) => pos.get(a.id)).filter(Boolean)), n = t.open.length;
+      return `<details class="broker-group" data-group="${esc(b)}" ${S.ui.folded.has(b) ? '' : 'open'}>
+        <summary><span class="bg-name">${esc(b || 'Sin bróker')}</span><span class="faint small">${l.length} ${l.length === 1 ? 'activo' : 'activos'}${n ? ` · ${n} en cartera` : ''}</span><span class="grow"></span>
+          ${n ? `<span class="bg-sum"><b>${M(t.value)}</b> <span class="small ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })}</span></span>` : ''}</summary>
+        ${!b ? '<p class="hint">Abre cada uno y pulsa «Editar activo» para decir de qué bróker es.</p>' : ''}
+        ${l.length ? `<div class="asset-grid">${l.map(card).join('')}</div>` : `<div class="row gap" style="flex-wrap:wrap"><span class="muted">Aún no hay activos en este bróker.</span><button class="btn ghost sm" data-new-in="${esc(b)}">Añadir activo</button></div>`}
+      </details>`;
+    };
     return `
     <div class="toolbar">
       <div class="seg" id="assetSeg">
         ${[['all', 'Todos'], ['open', 'En cartera'], ['watch', 'Seguimiento'], ['closed', 'Cerrados']].map(([k, l]) => `<button data-seg="${k}" class="${seg === k ? 'on' : ''}">${l}</button>`).join('')}
       </div>
+      ${groups.length > 1 ? `<button class="link" id="foldAll">${groups.every(([b]) => S.ui.folded.has(b)) ? 'Desplegar todo' : 'Plegar todo'}</button>` : ''}
       <span class="grow"></span>
+      <button class="btn ghost sm" id="newBroker">Nuevo bróker</button>
       <button class="btn primary sm" data-act="new-asset"><i class="ic ic-plus"></i>Nuevo activo</button>
     </div>
     ${curs.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Tipos de cambio actuales<span class="sub">Para valorar tus posiciones en divisa · ${S.data.settings.fxDate ? 'BCE ' + fd(S.data.settings.fxDate) : 'introdúcelos o descárgalos'}</span></h3>
       <button class="btn ghost sm" id="fxUpdate"><i class="ic ic-sync"></i>Actualizar BCE</button></div>
       <div class="row gap" style="flex-wrap:wrap">${curs.map((c) => `<label class="field" style="width:150px"><span>${c} por 1 €</span><input data-fx="${c}" value="${toInput(fx[c])}" inputmode="decimal"></label>`).join('')}</div></div>` : ''}
-    ${list.length ? `<div class="asset-grid">${cards}</div>` : emptyState_html('Nada por aquí', seg === 'watch' ? 'Añade activos que quieras vigilar marcando «Lo sigo».' : 'Añade tu primer activo.', '<button class="btn primary" data-act="new-asset">Nuevo activo</button>')}`;
+    ${groups.length ? groups.map(group).join('') : emptyState_html('Nada por aquí', seg === 'watch' ? 'Añade activos que quieras vigilar marcando «Lo sigo».' : 'Añade tu primer activo.', '<button class="btn primary" data-act="new-asset">Nuevo activo</button>')}`;
   }
   afterRender.activos = () => {
     $$('#assetSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.assetSeg = b.dataset.seg; render(); }));
+    const all = $$('.broker-group'), fold = $('#foldAll');
+    const label = () => { if (fold) fold.textContent = all.every((d) => !d.open) ? 'Desplegar todo' : 'Plegar todo'; };
+    all.forEach((d) => d.addEventListener('toggle', () => { d.open ? S.ui.folded.delete(d.dataset.group) : S.ui.folded.add(d.dataset.group); label(); }));
+    if (fold) fold.addEventListener('click', () => { const open = all.every((d) => !d.open); all.forEach((d) => { d.open = open; }); });
+    $('#newBroker').addEventListener('click', askBroker);
+    $$('[data-new-in]').forEach((b) => b.addEventListener('click', () => openAsset(null, null, b.dataset.newIn)));
     $$('[data-fx]').forEach((inp) => inp.addEventListener('change', () => {
       const v = pn(inp.value);
       if (v > 0) S.data.settings.fxRates[inp.dataset.fx] = v; else delete S.data.settings.fxRates[inp.dataset.fx];
@@ -1801,12 +1843,14 @@
         <p style="margin-top:10px">Si vendes con pérdidas y compras el mismo valor en los 2 meses anteriores o posteriores, esa pérdida no se declara hasta que vendas las acciones recompradas. La app la suma al coste de esas acciones.</p>
       </div>
 
-      ${brokerOrder().length > 1 ? `<div class="card"><div class="card-head"><h3>Orden de los brókeres</h3></div>
-        <p>Así salen en Posiciones y al apuntar una operación.</p>
+      <div class="card"><div class="card-head"><h3>Brókeres</h3></div>
+        <p>En este orden salen en Activos, en Posiciones y al apuntar una operación.</p>
         ${brokerOrder().map((b, i, all) => `<div class="kv"><b>${esc(b)}</b><span class="row gap-s">
+          ${brokerUsed(b) ? '' : `<button class="btn ghost sm" data-drop="${esc(b)}">Quitar</button>`}
           <button class="btn ghost sm" data-move="${i}" data-by="-1" aria-label="Subir ${esc(b)}" ${i ? '' : 'disabled'}>↑</button>
           <button class="btn ghost sm" data-move="${i}" data-by="1" aria-label="Bajar ${esc(b)}" ${i < all.length - 1 ? '' : 'disabled'}>↓</button></span></div>`).join('')}
-      </div>` : ''}
+        <div class="btns" style="margin-top:12px"><button class="btn ghost sm" id="newBroker">Añadir bróker</button></div>
+      </div>
 
       <div class="card"><div class="card-head"><h3>Seguridad</h3></div>
         <label class="field" style="max-width:260px"><span>Bloqueo automático por inactividad</span>
@@ -1826,6 +1870,8 @@
     </div>`;
   }
   afterRender.ajustes = () => {
+    $('#newBroker').addEventListener('click', askBroker);
+    $$('[data-drop]').forEach((b) => b.addEventListener('click', () => { S.data.settings.brokerOrder = brokerOrder().filter((x) => x !== b.dataset.drop); commit(); }));
     $$('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
       const list = brokerOrder(), i = +btn.dataset.move, j = i + +btn.dataset.by;
       [list[i], list[j]] = [list[j], list[i]];
@@ -1885,7 +1931,7 @@
     $('#changePw').addEventListener('click', changePassword);
     $('#wipeBtn').addEventListener('click', async () => {
       const ok = await confirmBox('Borrar todo', `<p>Se eliminarán <b>${S.data.ops.length} operaciones y ${S.data.assets.length} activos</b>${S.result.props.length ? `, y también <b>${S.result.props.length} apuntes de cuentas de fondeo</b>` : ''}. Descarga antes una copia si tienes dudas. No se puede deshacer.</p>`, 'Borrar todo', true);
-      if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; commit(); toast('Datos borrados'); }
+      if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; S.data.settings.brokerOrder = []; commit(); toast('Datos borrados'); }
     });
   };
 
@@ -2002,20 +2048,21 @@
   const lastBroker = () => { const ops = FIFO.sortOps(S.data.ops); return (ops.length && ops[ops.length - 1].broker) || ''; };
 
   /** Desplegable de brókeres: los ya usados y «Otro…», que deja escribir uno nuevo. */
-  const NEW_BROKER = '__new__';
-  const brokerNames = brokerOrder;
-  function fillBrokers(selected) {
-    const f = $('#opForm'), names = brokerNames();
-    f.broker.innerHTML = `<option value="">Sin indicar</option>${names.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}<option value="${NEW_BROKER}">Otro…</option>`;
+  const NEW_BROKER = '__new__', NO_BROKER = '__none__';
+  function fillBrokers(selected, f, first) {
+    f = f || $('#opForm');
+    const names = brokerOrder();
+    f.broker.innerHTML = `${first || '<option value="">Sin indicar</option>'}${names.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}<option value="${NEW_BROKER}">Otro…</option>`;
     f.broker.value = names.length ? selected : NEW_BROKER;
     f.brokerNew.value = '';
     f.brokerNew.classList.toggle('hidden', f.broker.value !== NEW_BROKER);
   }
-  function readBroker() {
-    const f = $('#opForm');
+  function readBroker(f) {
+    f = f || $('#opForm');
+    if (f.broker.value === NO_BROKER) return '';
     if (f.broker.value !== NEW_BROKER) return f.broker.value;
     const name = f.brokerNew.value.trim();
-    return brokerNames().find((b) => b.toLowerCase() === name.toLowerCase()) || name;
+    return sameBroker(name) || name;
   }
   /** En una operación nueva, el bróker sigue al activo mientras no se elija otro a mano. */
   function followBroker() {
@@ -2202,7 +2249,7 @@
 
   /* ===================== FORMULARIO DE ACTIVO ===================== */
   let assetCtx = null;
-  function openAsset(asset, onSaved) {
+  function openAsset(asset, onSaved, inBroker) {
     assetCtx = { asset, onSaved };
     const f = $('#assetForm');
     f.reset();
@@ -2213,6 +2260,8 @@
     f.price.value = toInput(priceOf(a).price); f.yahoo.value = a.yahoo || ''; f.target.value = toInput(a.target); f.sellFee.value = a.sellFee || ''; f.sector.value = a.sector || '';
     f.watch.checked = !!a.watch; f.notes.value = a.notes || '';
     $('.cur', f).textContent = `(${f.currency.value})`;
+    const own = asset ? assetBroker(asset.id) || NO_BROKER : inBroker || '';
+    fillBrokers(own, f, `${asset ? '' : '<option value="">Elige bróker…</option>'}<option value="${NO_BROKER}">Ninguno todavía</option>`);
     lockPrice();
     f.sellFee.placeholder = asset ? `Automática: ${feeText(sellFee({ ...asset, sellFee: '' }))}` : 'Automática';
     $('#assetDelete').classList.toggle('hidden', !asset);
@@ -2227,14 +2276,21 @@
   function bindAssetForm() {
     const f = $('#assetForm');
     f.yahoo.addEventListener('input', lockPrice);
+    f.broker.addEventListener('change', () => {
+      const other = f.broker.value === NEW_BROKER;
+      f.brokerNew.classList.toggle('hidden', !other);
+      if (other) f.brokerNew.focus();
+    });
     f.currency.addEventListener('change', () => ($('.cur', f).textContent = `(${f.currency.value})`));
     f.addEventListener('submit', (e) => {
       if (!e.submitter || e.submitter.value !== 'ok') return;
       const ticker = f.ticker.value.trim().toUpperCase();
       const dup = S.data.assets.find((x) => x.ticker === ticker && (!assetCtx.asset || x.id !== assetCtx.asset.id));
       if (dup) { e.preventDefault(); toast(`Ya existe un activo con el ticker ${ticker}`, true); return; }
+      const broker = readBroker(f);
+      if (!broker && f.broker.value !== NO_BROKER) { e.preventDefault(); toast(f.broker.value === NEW_BROKER ? 'Escribe el nombre del bróker.' : 'Elige de qué bróker es.', true); return; }
       const data = {
-        ticker, name: f.name.value.trim(), isin: f.isin.value.trim().toUpperCase(), type: f.type.value, currency: f.currency.value,
+        ticker, broker, name: f.name.value.trim(), isin: f.isin.value.trim().toUpperCase(), type: f.type.value, currency: f.currency.value,
         yahoo: f.yahoo.value.trim().toUpperCase(), price: pn(f.price.value), target: pn(f.target.value), sellFee: parseFee(f.sellFee.value) ? f.sellFee.value.trim() : '', sector: f.sector.value.trim(), watch: f.watch.checked, notes: f.notes.value.trim(),
       };
       let a = assetCtx.asset;
