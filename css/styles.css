@@ -498,3 +498,19 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .money-kpis .kpi:last-child { grid-column: 1 / -1; }
 }
 @media (min-width: 1000px) { .money-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* Pesos: lo que tienes y lo que quieres */
+.g-fija { background: #00a888; } .g-variable { background: var(--series-1); } .g-oro { background: #d28e05; } .g-cripto { background: #e24d8b; }
+.mix-card { margin-bottom: 16px; }
+.mix-row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 10px; margin-bottom: 10px; }
+.mix { display: flex; gap: 2px; height: 26px; border-radius: 8px; overflow: hidden; }
+.mix i { display: block; min-width: 3px; }
+.mix-groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.mix-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.mix-name i, .dot-g { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.dot-g { margin-right: 6px; }
+.mix-now { font-size: 20px; font-weight: 650; letter-spacing: -.01em; margin: 3px 0 1px; }
+.mix-now .small { font-weight: 400; letter-spacing: 0; white-space: nowrap; }
+.mix-tk { margin-top: 3px; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .mix-groups { grid-template-columns: 1fr 1fr; gap: 18px 14px; } .mix-now .small { display: block; } }
+@media print { .mix i, .mix-name i { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }

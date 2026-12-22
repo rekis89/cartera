@@ -985,6 +985,7 @@
       <div class="card"><div class="card-head"><h3>Peso en cartera<span class="sub">${t.missing ? 'Por valor (a coste si no hay precio)' : 'Por valor de mercado'}</span></h3></div>
         ${weightsHtml(t)}</div>
     </div>
+    ${targetsHtml(t)}
     <div class="grid-2b">
       <div class="card"><div class="card-head"><h3>Ganancias y pérdidas por año<span class="sub">Resultado computable fiscalmente (FIFO, tras regla de 2 meses)</span></h3></div>
         <div class="chart" id="chYears"></div></div>
@@ -997,6 +998,7 @@
   afterRender.resumen = () => {
     bindGains();
     if (!S.data.ops.length) return;
+    const tt = $('#toTargets'); if (tt) tt.addEventListener('click', () => { S.ui.toTargets = true; });
     Charts.area($('#chInvested'), S.result.invested, { label: 'Capital invertido' });
     const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r, cost: S.result.sales.reduce((t, s) => t + (s.year === r.year ? s.cost : 0), 0) }));
     Charts.bars($('#chYears'), years, {
@@ -1005,6 +1007,80 @@
       onClick: (d) => { S.ui.taxYear = +d.label; S.ui.taxDoc = false; location.hash = '#fiscal'; },
     });
   };
+
+  /* ---------------- Pesos: lo que tienes y lo que quieres tener ---------------- */
+  const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Oro'], ['cripto', 'Cripto']];
+  const START_TARGETS = { fija: 0, variable: 90, oro: 5, cripto: 5 };
+  const targets = () => ({ ...START_TARGETS, ...(S.data.settings.targets || {}) });
+  /** Grupo de un activo por su tipo y su nombre (se puede cambiar en Ajustes). */
+  function autoGroup(a) {
+    const text = Money.norm(`${a.ticker || ''} ${a.name || ''} ${a.sector || ''}`);
+    if (a.type === 'Cripto') return 'cripto';
+    if (a.type === 'ETC') return /plata|silver|petrol|\boil\b|brent|\bgas\b|cobre|copper|platin|palad|pallad/.test(text) ? 'variable' : 'oro';
+    if (['Fondo', 'ETF', 'Otro'].includes(a.type) && /monetari|money market|renta fija|fixed income|\bbonos?\b|\bbonds?\b|deuda|treasur|tesoro|letras|remunerad|deposito/.test(text)) return 'fija';
+    return 'variable';
+  }
+  const groupOf = (a) => (GROUPS.some(([k]) => k === a.group) ? a.group : autoGroup(a));
+
+  /** Dos barras (tienes y quieres) y, por grupo, el porcentaje y los euros que sobran o faltan con el total de hoy. */
+  function targetsHtml(t) {
+    if (!t.open.length) return '';
+    const want = targets(), have = { fija: 0, variable: 0, oro: 0, cripto: 0 };
+    for (const p of t.open) have[groupOf(p.asset)] += p.value !== null ? p.value : p.cost;
+    const total = Object.values(have).reduce((s, v) => s + v, 0) || 1;
+    const rows = GROUPS.map(([k, label]) => ({ k, label, now: have[k] / total * 100, want: want[k], diff: have[k] - total * want[k] / 100, names: t.open.filter((p) => groupOf(p.asset) === k).map((p) => p.asset.ticker) }));
+    const p1 = (v) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %';
+    const strip = (label, key) => `<div class="mix-row"><span class="muted small">${label}</span>
+      <div class="mix" role="img" aria-label="${label}: ${rows.map((r) => `${r.label} ${p1(r[key])}`).join(', ')}">${rows.filter((r) => r[key] > 0.05).map((r) => `<i class="g-${r.k}" style="flex:${r[key].toFixed(3)} 1 0" title="${r.label}: ${p1(r[key])}"></i>`).join('')}</div></div>`;
+    const gap = (r) => (Math.abs(r.now - r.want) < 0.5 ? '<span class="muted">En su sitio</span>' : `<span class="muted">${r.diff > 0 ? '▲ Te sobran' : '▼ Te faltan'}</span> <b>${M(Math.abs(r.diff))}</b>`);
+    return `<div class="card mix-card"><div class="card-head"><h3>Lo que tienes y lo que quieres<span class="sub">Tus inversiones por grupos, por su valor de hoy</span></h3><a href="#ajustes" class="small" id="toTargets">Cambiar pesos</a></div>
+      ${strip('Tienes', 'now')}${strip('Quieres', 'want')}
+      <div class="mix-groups">${rows.map((r) => `<div class="mix-g"><div class="mix-name"><i class="g-${r.k}"></i>${r.label}</div>
+        <div class="mix-now">${p1(r.now)} <span class="small muted">quieres ${p1(r.want)}</span></div>
+        <div class="small">${gap(r)}</div><div class="small faint mix-tk">${r.names.length ? r.names.map(esc).join(', ') : 'Nada todavía'}</div></div>`).join('')}</div></div>`;
+  }
+
+  /** Tarjeta de Ajustes para escribir los pesos deseados y mover activos de grupo. */
+  function targetsCard() {
+    const w = targets(), open = S.result.positions.filter((p) => p.open).map((p) => p.asset);
+    const list = S.data.assets.filter((a) => open.includes(a) || a.group).sort((a, b) => a.ticker.localeCompare(b.ticker));
+    const name = (k) => GROUPS.find((g) => g[0] === k)[1];
+    return `<div class="card" id="targetsCard"><div class="card-head"><h3>Pesos deseados</h3></div>
+      <p>Cómo quieres repartir tus inversiones. Se compara en Resumen con lo que tienes. Tienen que sumar 100 %.</p>
+      <form id="targetsForm" class="stack" novalidate>
+        <div class="grid2">${GROUPS.map(([k, l]) => `<label class="field"><span><i class="dot-g g-${k}"></i>${l} (%)</span><input name="${k}" inputmode="decimal" autocomplete="off" value="${toInput(w[k])}"></label>`).join('')}</div>
+        <div class="kv"><span class="muted">Suma</span><b id="targetsSum"></b></div>
+        <div class="btns"><button class="btn primary sm">Guardar pesos</button></div>
+      </form>
+      ${list.length ? `<details style="margin-top:14px" ${S.ui.groupsOpen ? 'open' : ''} id="groupsBox"><summary>En qué grupo va cada activo</summary>
+        ${list.map((a) => `<div class="kv"><span title="${esc(a.name || '')}"><b>${esc(a.ticker)}</b></span><select data-group="${esc(a.id)}" aria-label="Grupo de ${esc(a.ticker)}" style="width:auto">
+          <option value="">Automático: ${name(autoGroup(a))}</option>${GROUPS.map(([k, l]) => `<option value="${k}" ${a.group === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`).join('')}</details>` : ''}
+    </div>`;
+  }
+  function bindTargets() {
+    const f = $('#targetsForm'), read = () => GROUPS.map(([k]) => (f[k].value.trim() === '' ? 0 : CSV.parseNum(f[k].value)));
+    const ok = (v) => v.every((x) => x >= 0 && x <= 100) && Math.abs(v.reduce((s, x) => s + x, 0) - 100) < 0.01;
+    const paint = () => {
+      const v = read(), sum = v.reduce((s, x) => s + x, 0), el = $('#targetsSum');
+      el.textContent = isNaN(sum) ? 'Escribe solo números' : sum.toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' %' + (Math.abs(sum - 100) < 0.01 ? '' : sum < 100 ? ` · faltan ${(100 - sum).toLocaleString('es-ES', { maximumFractionDigits: 2 })}` : ` · sobran ${(sum - 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })}`);
+      el.className = ok(v) ? 'pos' : 'neg';
+    };
+    f.addEventListener('input', paint); paint();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = read();
+      if (!ok(v)) return toast('Los pesos tienen que ir de 0 a 100 y sumar 100 %.', true);
+      S.data.settings.targets = Object.fromEntries(GROUPS.map(([k], i) => [k, v[i]]));
+      commit(); toast('Pesos guardados');
+    });
+    const box = $('#groupsBox'); if (box) box.addEventListener('toggle', () => { S.ui.groupsOpen = box.open; });
+    $$('[data-group]', $('#targetsCard')).forEach((sel) => sel.addEventListener('change', () => {
+      const a = assetById(sel.dataset.group);
+      if (sel.value) a.group = sel.value; else delete a.group;
+      commit(); toast('Guardado');
+    }));
+    if (S.ui.toTargets) { S.ui.toTargets = false; setTimeout(() => $('#targetsCard').scrollIntoView({ block: 'center' }), 60); }
+  }
 
   function weightsHtml(t) {
     if (!t.open.length) return '<div class="chart-empty">Sin posiciones abiertas</div>';
@@ -2129,6 +2205,8 @@
         <p style="margin-top:10px">Si vendes con pérdidas y compras el mismo valor en los 2 meses anteriores o posteriores, esa pérdida no se declara hasta que vendas las acciones recompradas. La app la suma al coste de esas acciones.</p>
       </div>
 
+      ${targetsCard()}
+
       <div class="card"><div class="card-head"><h3>Brókeres</h3></div>
         <p>En este orden salen en Activos, en Posiciones y al apuntar una operación.</p>
         ${brokerOrder().map((b, i, all) => `<div class="kv"><b>${esc(b)}</b><span class="row gap-s">
@@ -2157,6 +2235,7 @@
     </div>`;
   }
   afterRender.ajustes = () => {
+    bindTargets();
     $('#newBroker').addEventListener('click', askBroker);
     $$('[data-drop]').forEach((b) => b.addEventListener('click', () => dropBroker(b.dataset.drop)));
     $$('[data-move]').forEach((btn) => btn.addEventListener('click', () => {

@@ -98,6 +98,10 @@ En Operaciones, «Cuentas de fondeo» guarda los pagos de empresas de trading, l
 
 Cada apunte es una foto de cuánto dinero tienes en cada banco en una fecha. «Añadir mes» trae las cuentas del último apunte para que solo cambies los importes. Se ve el total, el cambio desde el apunte anterior, lo disponible y lo invertido, y los intereses estimados de un año (TIN × meses / 12, menos el 19 % de retención). La rentabilidad esperada de las filas de tipo «Inversión» se cuenta aparte, porque no está asegurada. «Traer de Excel» lee una tabla pegada o un CSV con las columnas Banco, Fecha, Tipo, Estado, TIN, Meses y Dinero. Va cifrado con el resto de la cartera y no afecta a Fiscalidad.
 
+## Pesos deseados
+
+En Resumen, «Lo que tienes y lo que quieres» compara el reparto de tus inversiones (renta fija, renta variable, oro y cripto) con los pesos que pongas en Ajustes. Cada activo va a un grupo por su tipo y su nombre; en Ajustes puedes cambiarlo. Los euros que sobran o faltan se calculan con el valor total de hoy, sin contar el dinero de Money.
+
 ## Informe para la Renta
 
 En Fiscalidad, «Informe para la Renta» ordena las ventas y los dividendos del año como los pide el modelo 100, con el importe de cada casilla y un anexo con cada venta. Se puede guardar en PDF. Las casillas son las de la Renta 2025 (Orden HAC/277/2026, BOE de 27/03/2026) y están en `viewRenta`, en `js/app.js`: si Hacienda las cambia, hay que actualizarlas ahí.
