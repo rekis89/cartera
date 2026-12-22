@@ -848,7 +848,7 @@
     if (!years.length) return `<div class="kpi"><div class="lbl">Ganado en total</div><div class="val">${M(0)}</div><div class="delta muted">sin ventas ni dividendos</div></div>`;
     const y = gainYear(years), g = y ? gains(y) : all, total = g.total;
     return `<div class="kpi"><div class="lbl won-head"><span>${total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en el año' : 'en total'}</span>
-        <select id="gainKpiYear" aria-label="Año de lo ganado">${years.map((k) => `<option value="${k}" ${String(k) === y ? 'selected' : ''}>${k}</option>`).join('')}<option value="" ${y ? '' : 'selected'}>Todos</option></select></div>
+        <select id="gainKpiYear" aria-label="Año de lo ganado"><option value="" ${y ? '' : 'selected'}>Todos</option>${years.map((k) => `<option value="${k}" ${String(k) === y ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
       <div class="val ${cls(total)}">${M(total, { signed: 1 })}</div>
       <div class="delta muted">${rate(g.total - g.div, g.cost)}ventas y dividendos${y ? `<br>Todos los años: ${M(all.total, { signed: 1 })} ${rate(all.total - all.div, all.cost, 'span')}` : ''}</div></div>`;
   }
@@ -1770,7 +1770,7 @@
       <button class="btn primary sm" data-act="new-asset"><i class="ic ic-plus"></i>Nuevo activo</button>
     </div>
     ${years.length ? `<div class="toolbar asset-years"><span class="muted small">Ganado o perdido en</span>
-      <div class="seg" id="assetYears" role="group" aria-label="Año de lo ganado o perdido">${[...years, ''].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Total'}</button>`).join('')}</div></div>` : ''}
+      <div class="seg" id="assetYears" role="group" aria-label="Año de lo ganado o perdido">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Total'}</button>`).join('')}</div></div>` : ''}
     ${curs.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Tipos de cambio actuales<span class="sub">Para valorar tus posiciones en divisa · ${S.data.settings.fxDate ? 'BCE ' + fd(S.data.settings.fxDate) : 'introdúcelos o descárgalos'}</span></h3>
       <button class="btn ghost sm" id="fxUpdate"><i class="ic ic-sync"></i>Actualizar BCE</button></div>
       <div class="row gap" style="flex-wrap:wrap">${curs.map((c) => `<label class="field" style="width:150px"><span>${c} por 1 €</span><input data-fx="${c}" value="${toInput(fx[c])}" inputmode="decimal"></label>`).join('')}</div></div>` : ''}
