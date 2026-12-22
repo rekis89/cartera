@@ -922,6 +922,17 @@
       <div class="delta muted">${rate(g.total - g.div, g.cost)}ventas y dividendos${y ? `<br>Todos los años: ${M(all.total, { signed: 1 })} ${rate(all.total - all.div, all.cost, 'span')}` : ''}</div></div>`;
   }
 
+  /** Por qué el porcentaje de las ventas no es lo que ha rendido el dinero (eso lo da la Evolución de Resumen). */
+  function gainsWhy(g, real) {
+    const again = g.sales > 1 ? ' Si vendes y vuelves a comprar con el mismo dinero, ese dinero se suma otra vez, así que puede salir mucho más de lo que has tenido puesto de verdad.' : '';
+    return `<details class="gains-why" ${S.ui.gainsWhy ? 'open' : ''}><summary>¿Qué significa este porcentaje?</summary><div class="evo-why">
+      <div class="kv"><span>${real < -0.005 ? 'Perdido' : 'Ganado'} con las ventas</span><b class="${cls(real)}">${M(real, { signed: 1 })}</b></div>
+      <div class="kv"><span>Lo que costó comprar todo lo vendido</span><b>${M(g.cost)}</b></div>
+      <div class="kv scope-sum"><span>Lo primero dividido entre lo segundo</span><b class="${cls(real)}">${pct(real / g.cost)}</b></div>
+      <p class="hint">Es lo que ${real < -0.005 ? 'pierdes' : 'ganas'} de media en cada venta, no lo que ha ${real < -0.005 ? 'bajado' : 'crecido'} tu dinero.${again}</p>
+      ${evolution() ? '<p class="hint">Para saber cuánto ha rendido tu dinero, mira el porcentaje de «Evolución de tu cartera», en Resumen. Ese cuenta el dinero que has tenido puesto y durante cuánto tiempo, y también lo que aún no has vendido. Por eso los dos pueden ser muy distintos.</p>' : ''}
+    </div></details>`;
+  }
   /** Tarjeta con el filtro de año. `detail`: añade la tabla por activo. */
   function gainsCard(detail, broker) {
     const years = gainYears();
@@ -947,13 +958,14 @@
       <div class="card-head"><h3>${g.total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}${broker && broker !== COUNTED ? ' · ' + esc(broker) : ''}<span class="sub">Ventas ya hechas y dividendos, con las comisiones descontadas. Lo que aún tienes no cuenta aquí.${sc ? ` Sin ${brokerNames(sc.off)}.` : ''}</span></h3>
         <div class="seg" id="gainYears" role="group" aria-label="Año">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Todo'}</button>`).join('')}</div></div>
       <div class="gains-row">
-        <div><div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>${g.cost ? `<div class="gains-rate"><b class="${cls(real)}">${pct(real / g.cost)}</b> <span class="muted small">sobre lo que costó${g.div ? ', sin dividendos' : ''}</span></div>` : ''}</div>
+        <div><div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>${g.cost ? `<div class="gains-rate"><b class="${cls(real)}">${pct(real / g.cost)}</b> <span class="muted small">${g.sales > 1 ? 'de media en cada venta' : 'en la única venta'}${g.div ? ', sin dividendos' : ''}</span></div>` : ''}</div>
         <dl class="gains-parts">
           <div><dt>Ventas con ganancia</dt><dd class="pos">${M(g.won, { signed: 1 })} ${rate(g.won, g.wonCost, 'span')} <span class="faint small">${g.wins} de ${g.sales}</span></dd></div>
           <div><dt>Ventas con pérdida</dt><dd class="${cls(g.lost)}">${M(g.lost, { signed: 1 })} ${rate(g.lost, g.lostCost, 'span')} <span class="faint small">${g.sales - g.wins} de ${g.sales}</span></dd></div>
           ${g.div ? `<div><dt>Dividendos netos</dt><dd>${M(g.div, { signed: 1 })}</dd></div>` : ''}
         </dl></div>
       ${Math.abs(g.tax - real) > 0.005 ? `<p class="hint">Para Hacienda, las ventas ${y ? 'de ' + y + ' ' : ''}cuentan ${M(g.tax, { signed: 1 })}: la regla de los dos meses cambia de fecha parte de las pérdidas. Lo tienes en <a href="#fiscal">Fiscalidad</a>.</p>` : ''}
+      ${g.cost ? gainsWhy(g, real) : ''}
       ${table}
       ${detail ? '' : '<a href="#posiciones" class="small" id="gainsMore">Ver por activo →</a>'}
     </div>`;
@@ -978,6 +990,8 @@
     const pm = $('#propsMore');
     if (pm) pm.addEventListener('click', () => { S.ui.opsTab = 'props'; });
     $$('#gainYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
+    const why = $('.gains-why');
+    if (why) why.ontoggle = () => { S.ui.gainsWhy = why.open; };
     const more = $('#gainsMore');
     if (more) more.addEventListener('click', () => { S.ui.toGains = true; });
     if (S.ui.toGains && S.view === 'posiciones') {
