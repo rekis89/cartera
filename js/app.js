@@ -129,6 +129,28 @@
     const ops = FIFO.sortOps(S.data.ops.filter((o) => (o.assetId === id || o.toAssetId === id) && o.broker));
     return ops.length ? ops[ops.length - 1].broker : '';
   }
+  /** Brókeres en el orden elegido en Ajustes. Sin orden guardado (o si es nuevo): primero el que más valor tiene
+   *  en cartera y, a igualdad, el de la operación más reciente. */
+  function brokerOrder() {
+    const info = new Map();
+    for (const o of S.data.ops) if (o.broker) {
+      const i = info.get(o.broker) || { value: 0, last: '' };
+      if (o.date > i.last) i.last = o.date;
+      info.set(o.broker, i);
+    }
+    for (const p of S.result.positions) {
+      const i = p.open && info.get(assetBroker(p.assetId));
+      if (i) i.value += p.value ?? p.cost;
+    }
+    const auto = [...info.keys()].sort((x, y) => {
+      const a = info.get(x), b = info.get(y);
+      return b.value - a.value || (a.last < b.last ? 1 : a.last > b.last ? -1 : x.localeCompare(y));
+    });
+    const saved = (S.data.settings.brokerOrder || []).filter((b) => info.has(b));
+    const order = [...saved, ...auto.filter((b) => !saved.includes(b))];
+    if (!saved.length && order.length > 1) S.data.settings.brokerOrder = order; // queda fijo con el próximo guardado
+    return order;
+  }
   const assetColor = (a) => PALETTE[Math.max(0, S.data.assets.indexOf(a)) % PALETTE.length];
   const badge = (a) => `<span class="tk-badge" style="background:${assetColor(a)}">${esc((a.ticker || '?').slice(0, 4))}</span>`;
 
@@ -937,10 +959,12 @@
     const t = totals();
     let list = S.result.positions.slice();
     if (!S.ui.showClosed) list = list.filter((p) => p.open);
-    const brokers = [...new Set(S.result.positions.map((p) => assetBroker(p.assetId)).filter(Boolean))].sort();
+    const brokerOf = new Map(S.result.positions.map((p) => [p.assetId, assetBroker(p.assetId)])), used = new Set(brokerOf.values());
+    const order = brokerOrder(), brokers = order.filter((b) => used.has(b));
+    const rank = (p) => { const i = order.indexOf(brokerOf.get(p.assetId)); return i < 0 ? order.length : i; };
     if (S.ui.broker && !brokers.includes(S.ui.broker)) S.ui.broker = '';
     if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker);
-    list.sort((a, b) => (b.open - a.open) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
+    list.sort((a, b) => (b.open - a.open) || (a.open ? 0 : rank(a) - rank(b)) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
     const total = t.value || 1, anyDiv = list.some((p) => p.divNet), all = gains(''), byAsset = (id) => { const r = all.assets.get(id); return r ? r.total - r.div : 0; };
     const rows = list.map((p) => {
       const a = p.asset;
@@ -1605,6 +1629,13 @@
         <p style="margin-top:10px">Si vendes con pérdidas y compras el mismo valor en los 2 meses anteriores o posteriores, esa pérdida no se declara hasta que vendas las acciones recompradas. La app la suma al coste de esas acciones.</p>
       </div>
 
+      ${brokerOrder().length > 1 ? `<div class="card"><div class="card-head"><h3>Orden de los brókeres</h3></div>
+        <p>Así salen en Posiciones y al apuntar una operación.</p>
+        ${brokerOrder().map((b, i, all) => `<div class="kv"><b>${esc(b)}</b><span class="row gap-s">
+          <button class="btn ghost sm" data-move="${i}" data-by="-1" aria-label="Subir ${esc(b)}" ${i ? '' : 'disabled'}>↑</button>
+          <button class="btn ghost sm" data-move="${i}" data-by="1" aria-label="Bajar ${esc(b)}" ${i < all.length - 1 ? '' : 'disabled'}>↓</button></span></div>`).join('')}
+      </div>` : ''}
+
       <div class="card"><div class="card-head"><h3>Seguridad</h3></div>
         <label class="field" style="max-width:260px"><span>Bloqueo automático por inactividad</span>
           <select id="autoLock">${[[0, 'Nunca'], [5, '5 minutos'], [15, '15 minutos'], [30, '30 minutos'], [60, '1 hora']].map(([v, l]) => `<option value="${v}" ${+st.autoLockMin === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1622,6 +1653,12 @@
     </div>`;
   }
   afterRender.ajustes = () => {
+    $$('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
+      const list = brokerOrder(), i = +btn.dataset.move, j = i + +btn.dataset.by;
+      [list[i], list[j]] = [list[j], list[i]];
+      S.data.settings.brokerOrder = list;
+      commit();
+    }));
     const st = S.data.settings;
     $('#backupBtn').addEventListener('click', async () => {
       const vault = await S.session.encrypt(S.data);
@@ -1793,7 +1830,7 @@
 
   /** Desplegable de brókeres: los ya usados y «Otro…», que deja escribir uno nuevo. */
   const NEW_BROKER = '__new__';
-  const brokerNames = () => [...new Set(S.data.ops.map((x) => x.broker).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  const brokerNames = brokerOrder;
   function fillBrokers(selected) {
     const f = $('#opForm'), names = brokerNames();
     f.broker.innerHTML = `<option value="">Sin indicar</option>${names.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}<option value="${NEW_BROKER}">Otro…</option>`;

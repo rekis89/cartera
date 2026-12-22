@@ -294,7 +294,7 @@ tr.closed td { opacity: .6; }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
 .settings .card p { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 .settings .btns { display: flex; flex-wrap: wrap; gap: 8px; }
-.kv { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; }
+.kv { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; font-size: 13px; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) { .grid-2, .grid-2b { grid-template-columns: 1fr; } }
