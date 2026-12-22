@@ -67,6 +67,14 @@
   }
   function closeModal() { const d = $('#genericDialog'); if (d.open) d.close(); }
 
+  /** Avisa cuando se cierra de verdad la ventana actual. El navegador manda «close» con retraso: si llega el de la
+   *  ventana anterior con esta ya abierta, no cuenta (si no, se tomaría por un «Cancelar»). */
+  function onceClosed(d, fn) {
+    const h = () => { if (d.open) return; d.removeEventListener('close', h); fn(); };
+    d.addEventListener('close', h);
+    return () => d.removeEventListener('close', h);
+  }
+
   function chooseBox(title, html, options) {
     return new Promise((resolve) => {
       const d = modal(`
@@ -75,7 +83,7 @@
         <footer class="modal-foot">${options.map(([v, l, c]) => `<button type="button" class="btn ${c}" data-choice="${v}">${esc(l)}</button>`).join('')}</footer>`);
       let value = '';
       $$('[data-choice]', d).forEach((b) => b.addEventListener('click', () => { value = b.dataset.choice; d.close(); }));
-      d.addEventListener('close', () => resolve(value), { once: true });
+      onceClosed(d, () => resolve(value));
     });
   }
 
@@ -87,9 +95,8 @@
         <footer class="modal-foot"><span class="grow"></span>
           <button class="btn ghost" data-r="0">Cancelar</button>
           <button class="btn ${danger ? 'danger' : 'primary'}" data-r="1">${esc(okLabel || 'Aceptar')}</button></footer>`);
-      const done = (v) => { d.removeEventListener('close', onClose); closeModal(); resolve(v); };
-      const onClose = () => resolve(false);
-      d.addEventListener('close', onClose, { once: true });
+      const off = onceClosed(d, () => resolve(false));
+      const done = (v) => { off(); closeModal(); resolve(v); };
       $$('[data-r]', d).forEach((b) => b.addEventListener('click', () => done(b.dataset.r === '1')));
     });
   }
@@ -109,7 +116,7 @@
       $('#pwInput').focus();
       $('#pwForm').addEventListener('submit', (e) => { e.preventDefault(); answered = true; const v = $('#pwInput').value; closeModal(); resolve(v); });
       $('#pwCancel').addEventListener('click', () => { answered = true; closeModal(); resolve(null); });
-      d.addEventListener('close', () => { if (!answered) resolve(null); }, { once: true });
+      onceClosed(d, () => { if (!answered) resolve(null); });
     });
   }
 
@@ -155,7 +162,6 @@
     if (!saved.length && order.length > 1) S.data.settings.brokerOrder = order.slice(); // queda fijo con el próximo guardado
     return order;
   }
-  const brokerUsed = (b) => S.data.assets.some((a) => assetBroker(a.id) === b) || S.data.ops.some((o) => o.broker === b);
   /** El nombre tal como ya existe, aunque se escriba con otras mayúsculas. */
   const sameBroker = (name) => brokerOrder().find((b) => b.toLowerCase() === name.toLowerCase());
   function addBroker(raw) {
@@ -165,6 +171,31 @@
     S.data.settings.brokerOrder = [...brokerOrder(), name];
     commit(); toast('Bróker añadido');
     return true;
+  }
+  /** Borra un bróker de la lista. Si tiene activos u operaciones, no se borran: pasan al que se elija. */
+  function dropBroker(b) {
+    const assets = S.data.assets.filter((a) => assetBroker(a.id) === b), ops = S.data.ops.filter((o) => o.broker === b);
+    const used = assets.length || ops.length, others = brokerOrder().filter((x) => x !== b);
+    const has = [assets.length ? `${assets.length} ${assets.length === 1 ? 'activo' : 'activos'} (${assets.slice(0, 6).map((a) => esc(a.ticker)).join(', ')}${assets.length > 6 ? '…' : ''})` : '',
+      ops.length ? `${ops.length} ${ops.length === 1 ? 'operación' : 'operaciones'}` : ''].filter(Boolean).join(' y ');
+    const d = modal(`<header class="modal-head"><h2>Borrar bróker</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="dropBrokerForm" class="stack">
+        ${used ? `<p><b>${esc(b)}</b> tiene ${has}. No se borran: elige a qué bróker pasan.</p>
+        <label class="field"><span>Pasarlos a</span><select name="to" required><option value="">Elige…</option>${others.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}<option value="__none__">Sin bróker</option></select></label>
+        <p class="hint">Si es un activo de prueba, cancela y bórralo antes: ábrelo en Activos → «Editar activo» → «Eliminar».</p>`
+        : `<p>¿Borrar <b>${esc(b)}</b>? No tiene activos ni operaciones.</p>`}
+        <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn danger">Borrar</button></footer>
+      </form>`);
+    $('#dropBrokerForm', d).addEventListener('submit', (e) => {
+      e.preventDefault();
+      const to = used ? e.target.elements.to.value : '';
+      if (used && !to) return toast('Elige a qué bróker pasan.', true);
+      const name = to === '__none__' ? '' : to;
+      S.data.settings.brokerOrder = others;
+      for (const a of assets) a.broker = name;
+      for (const o of ops) o.broker = name;
+      closeModal(); commit(); toast('Bróker borrado');
+    });
   }
   function askBroker() {
     const d = modal(`<header class="modal-head"><h2>Nuevo bróker</h2><button class="icon-btn" data-close>✕</button></header>
@@ -1756,7 +1787,7 @@
           ${g.n ? `<span class="bg-won small"><span class="muted">${wonLabel(g.total)}</span> ${wonText(g.total, g.sold, g.cost)}</span>` : ''}
           ${n ? `<span class="bg-sum"><b>${M(t.value)}</b> <span class="small ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })}${t.unrealPct === null ? '' : ' · ' + pct(t.unrealPct)}</span></span>` : ''}</summary>
         ${!b ? '<p class="hint">Abre cada uno y pulsa «Editar activo» para decir de qué bróker es.</p>' : ''}
-        ${l.length ? `<div class="asset-grid">${l.map(card).join('')}</div>` : `<div class="row gap" style="flex-wrap:wrap"><span class="muted">Aún no hay activos en este bróker.</span><button class="btn ghost sm" data-new-in="${esc(b)}">Añadir activo</button></div>`}
+        ${l.length ? `<div class="asset-grid">${l.map(card).join('')}</div>` : `<div class="row gap" style="flex-wrap:wrap"><span class="muted">Aún no hay activos en este bróker.</span><button class="btn ghost sm" data-new-in="${esc(b)}">Añadir activo</button><button class="btn ghost sm" data-drop="${esc(b)}">Borrar bróker</button></div>`}
       </details>`;
     };
     return `
@@ -1784,6 +1815,7 @@
     all.forEach((d) => d.addEventListener('toggle', () => { d.open ? S.ui.folded.delete(d.dataset.group) : S.ui.folded.add(d.dataset.group); label(); }));
     if (fold) fold.addEventListener('click', () => { const open = all.every((d) => !d.open); all.forEach((d) => { d.open = open; }); });
     $('#newBroker').addEventListener('click', askBroker);
+    $$('[data-drop]').forEach((b) => b.addEventListener('click', () => dropBroker(b.dataset.drop)));
     $$('[data-new-in]').forEach((b) => b.addEventListener('click', () => openAsset(null, null, b.dataset.newIn)));
     $$('[data-fx]').forEach((inp) => inp.addEventListener('change', () => {
       const v = pn(inp.value);
@@ -1869,7 +1901,7 @@
       <div class="card"><div class="card-head"><h3>Brókeres</h3></div>
         <p>En este orden salen en Activos, en Posiciones y al apuntar una operación.</p>
         ${brokerOrder().map((b, i, all) => `<div class="kv"><b>${esc(b)}</b><span class="row gap-s">
-          ${brokerUsed(b) ? '' : `<button class="btn ghost sm" data-drop="${esc(b)}">Quitar</button>`}
+          <button class="btn ghost sm" data-drop="${esc(b)}" aria-label="Borrar ${esc(b)}">Borrar</button>
           <button class="btn ghost sm" data-move="${i}" data-by="-1" aria-label="Subir ${esc(b)}" ${i ? '' : 'disabled'}>↑</button>
           <button class="btn ghost sm" data-move="${i}" data-by="1" aria-label="Bajar ${esc(b)}" ${i < all.length - 1 ? '' : 'disabled'}>↓</button></span></div>`).join('')}
         <div class="btns" style="margin-top:12px"><button class="btn ghost sm" id="newBroker">Añadir bróker</button></div>
@@ -1894,7 +1926,7 @@
   }
   afterRender.ajustes = () => {
     $('#newBroker').addEventListener('click', askBroker);
-    $$('[data-drop]').forEach((b) => b.addEventListener('click', () => { S.data.settings.brokerOrder = brokerOrder().filter((x) => x !== b.dataset.drop); commit(); }));
+    $$('[data-drop]').forEach((b) => b.addEventListener('click', () => dropBroker(b.dataset.drop)));
     $$('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
       const list = brokerOrder(), i = +btn.dataset.move, j = i + +btn.dataset.by;
       [list[i], list[j]] = [list[j], list[i]];
@@ -2338,7 +2370,7 @@
       const a = assetCtx.asset;
       const n = S.data.ops.filter((o) => o.assetId === a.id).length;
       $('#assetDialog').close();
-      const ok = await confirmBox('Eliminar activo', `<p>¿Eliminar <b>${esc(a.ticker)}</b>${n ? ` y sus <b>${n} operaciones</b>` : ''}? No se puede deshacer.</p>`, 'Eliminar', true);
+      const ok = await confirmBox('Eliminar activo', `<p>¿Eliminar <b>${esc(a.ticker)}</b>${n ? ` y ${n === 1 ? 'su <b>operación</b>' : `sus <b>${n} operaciones</b>`}` : ''}? No se puede deshacer.</p>`, 'Eliminar', true);
       if (ok) { S.data.ops = S.data.ops.filter((o) => o.assetId !== a.id); S.data.assets = S.data.assets.filter((x) => x.id !== a.id); commit(); }
     });
   }
