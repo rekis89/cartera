@@ -65,7 +65,7 @@ En unos minutos, cualquier dispositivo que abra la web pedirá solo la contrase�
 
 ## Precios automáticos (Yahoo Finance)
 
-Con la cartera online, una tarea gratuita de GitHub Actions trae los precios dos veces al día. Se configura una vez en el repositorio **privado**:
+Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cada día a las 7:00 y a las 19:00 (hora de España). Se configura una vez en el repositorio **privado**:
 
 1. Copia `precios/actualizar.py` de este repositorio a `precios/actualizar.py` del privado, y `precios/precios.yml` a `.github/workflows/precios.yml`.
 2. En la app, edita cada activo y escribe su **código de Yahoo Finance** (`SAP.DE`, `SAN.MC`, `BTC-EUR`…). La app mantiene sola la lista `precios/activos.json`.

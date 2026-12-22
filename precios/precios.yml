@@ -1,9 +1,13 @@
 # Va en el repositorio PRIVADO de los datos, en .github/workflows/precios.yml
 name: Precios
 on:
-  schedule: # hora UTC: por la mañana y tras el cierre de la bolsa europea
-    - cron: "40 6 * * *"
-    - cron: "10 17 * * *"
+  # 7:00 y 19:00 de España. GitHub usa hora UTC: hay una pareja para invierno y otra para verano, y el paso
+  # «Horario» descarta la que no toca. Empieza a menos diez porque a las horas en punto GitHub suele ir con retraso.
+  schedule:
+    - cron: "50 5 * * *" # invierno, 6:50
+    - cron: "50 17 * * *" # invierno, 18:50
+    - cron: "50 4 * * *" # verano, 6:50
+    - cron: "50 16 * * *" # verano, 18:50
   workflow_dispatch:
   push:
     branches: [main]
@@ -17,13 +21,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Horario
+        id: horario
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          case "$(TZ=Europe/Madrid date +%z) $CRON" in
+            *" ") toca=si ;; # lanzada a mano o al cambiar la lista
+            "+0100 50 5 "*|"+0100 50 17 "*|"+0200 50 4 "*|"+0200 50 16 "*) toca=si ;;
+            *) toca=no ;;
+          esac
+          echo "toca=$toca" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
+        if: steps.horario.outputs.toca == 'si'
       - name: Consultar Yahoo Finance
+        if: steps.horario.outputs.toca == 'si'
         run: |
           git fetch --depth 1 origin precios && git show FETCH_HEAD:precios.json > "$RUNNER_TEMP/anterior.json" || echo '{}' > "$RUNNER_TEMP/anterior.json"
           mkdir "$RUNNER_TEMP/salida"
           python3 precios/actualizar.py precios/activos.json "$RUNNER_TEMP/anterior.json" "$RUNNER_TEMP/salida/precios.json"
       - name: Guardar en la rama «precios» (un solo commit, sin llenar el historial de la cartera)
+        if: steps.horario.outputs.toca == 'si'
         env:
           TOKEN: ${{ github.token }}
         run: |
