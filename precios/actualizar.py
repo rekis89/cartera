@@ -12,6 +12,11 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+try:
+    import gestoras  # opcional: precios de la propia gestora del fondo, más recientes que los de Yahoo
+except ImportError:
+    gestoras = None
+
 HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
 CENTIMOS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}  # bolsas que cotizan en céntimos
 
@@ -50,15 +55,39 @@ def consultar(codigo, esperas=(0, 3, 10)):
     raise RuntimeError(f"{codigo}: {fallo}")
 
 
+def el_mejor(codigo):
+    """El precio más reciente entre Yahoo y, si está configurada, la gestora. Basta con que responda uno."""
+    propio = None
+    if gestoras and codigo in gestoras.FONDOS:
+        try:
+            propio = gestoras.consultar(codigo)
+        except Exception as e:  # noqa: BLE001 - si la gestora falla, queda Yahoo
+            print(f"::warning::{codigo}: la gestora no responde ({e})")
+    try:
+        yahoo = consultar(codigo)
+    except RuntimeError:
+        if propio:
+            return propio
+        raise
+    if not propio or propio["f"] <= yahoo["f"]:
+        return yahoo
+    if propio["m"] != yahoo["m"] or not 0.75 < propio["p"] / yahoo["p"] < 1.33:
+        print(f"::warning::{codigo}: el precio de la gestora no cuadra con el de Yahoo y no se usa")
+        return yahoo
+    return propio
+
+
 def main(activos, anterior, salida):
     codigos = sorted({c.strip() for c in leer(activos).values() if isinstance(c, str) and c.strip()})
     previos = leer(anterior).get("precios", {})
     precios, errores = {}, []
     with ThreadPoolExecutor(4) as grupo:
-        pedidos = {c: grupo.submit(consultar, c) for c in codigos}
+        pedidos = {c: grupo.submit(el_mejor, c) for c in codigos}
     for c, pedido in pedidos.items():
         try:
             precios[c] = pedido.result()
+            if c in previos and previos[c]["m"] == precios[c]["m"] and previos[c]["f"] > precios[c]["f"]:
+                precios[c] = previos[c]  # nunca se vuelve a un precio más antiguo
         except RuntimeError as e:
             errores.append(c)
             print("::warning::" + str(e))

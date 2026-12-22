@@ -74,7 +74,7 @@ Con la cartera online, una tarea gratuita de GitHub Actions trae los precios cad
 - Yahoo da la mayoría de bolsas con unos 15 minutos de retraso.
 - Bajo cada precio ves su fecha (la hora, si es de hoy) y si es «auto» o «manual». Gana el más reciente; si borras el manual, vuelve el automático.
 - El código tiene que cotizar en la divisa del activo. Si no, la app avisa y no usa ese precio.
-- Los fondos publican su valor con unos días de retraso.
+- Yahoo da el valor de los fondos con unos días de retraso. Si la gestora permite consultarlo, puedes añadir al repositorio privado un `precios/gestoras.py` con `FONDOS = {código de Yahoo: …}` y `consultar(código)`, que devuelve `{"p": precio, "f": "AAAA-MM-DD", "m": "EUR", "n": nombre, "o": gestora}`. Se usa el más reciente de los dos.
 - Yahoo no es un servicio oficial para esto: si falla, se conserva el último precio con su fecha y la app avisa.
 - En el repositorio privado quedan **sin cifrar** los tickers, sus códigos y los precios. Nunca las cantidades ni las operaciones.
 
