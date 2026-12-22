@@ -1013,6 +1013,7 @@
         <button class="btn primary sm" data-act="add-op" data-asset="${a.id}" data-type="buy">Comprar</button>
         <button class="btn ghost sm" data-act="add-op" data-asset="${a.id}" data-type="sell">Vender</button>
         <button class="btn ghost sm" data-act="add-op" data-asset="${a.id}" data-type="dividend">Dividendo</button>
+        <button class="btn ghost sm" data-act="add-op" data-asset="${a.id}" data-type="adjust" title="Quitar o añadir unidades sin comprar ni vender">Ajustar</button>
         <button class="btn ghost sm" data-act="simulate" data-asset="${a.id}" ${p && p.open ? '' : 'disabled'}>Simular venta</button>
         <span class="grow"></span>
         <button class="btn ghost sm" data-act="edit-asset" data-asset="${a.id}">Editar activo</button>
@@ -1743,9 +1744,9 @@
     f.fee.value = toInput(o.fee); f.tax.value = toInput(o.tax); f.feeQty.value = toInput(o.feeQty);
     f.tqty.value = o.type === 'transfer' ? toInput(o.qty) : ''; f.tamount.value = o.type === 'transfer' ? toInput(o.amount) : '';
     f.tqtyIn.value = toInput(o.qtyIn); f.tdateIn.value = o.dateIn || '';
-    f.aqty.value = o.type === 'adjust' ? toInput(o.qty) : ''; f.aamount.value = o.type === 'adjust' ? toInput(o.amount) : '';
+    f.adir.value = o.type === 'adjust' && o.qty > 0 ? 'in' : 'out'; f.aqty.value = o.type === 'adjust' ? toInput(Math.abs(o.qty || 0) || '') : ''; f.aamount.value = o.type === 'adjust' ? toInput(o.amount) : '';
     fillDestSelect(f.toAssetId, o.toAssetId);
-    f.broker.value = o.broker || (op ? '' : lastBroker());
+    fillBrokers(op ? o.broker || '' : assetBroker(o.assetId) || lastBroker());
     f.notes.value = o.notes || '';
     const a = assetById(o.assetId);
     f.fx.value = toInput(op ? o.fx : (a && a.currency !== 'EUR' ? S.data.settings.fxRates[a.currency] : ''));
@@ -1753,7 +1754,6 @@
       const p = S.result.positions.find((x) => x.assetId === a.id);
       f.qty.value = toInput(p ? +p.qty.toFixed(6) : ''); f.price.value = toInput(priceOf(a).price);
     }
-    $('#brokerList').innerHTML = [...new Set(S.data.ops.map((x) => x.broker).filter(Boolean))].map((b) => `<option value="${esc(b)}">`).join('');
     $('#opDelete').classList.toggle('hidden', !op);
     $('#opSave').classList.toggle('hidden', !!preset.simulate);
     setOpType(o.type);
@@ -1761,6 +1761,27 @@
     updateOpForm();
   }
   const lastBroker = () => { const ops = FIFO.sortOps(S.data.ops); return (ops.length && ops[ops.length - 1].broker) || ''; };
+
+  /** Desplegable de brókeres: los ya usados y «Otro…», que deja escribir uno nuevo. */
+  const NEW_BROKER = '__new__';
+  const brokerNames = () => [...new Set(S.data.ops.map((x) => x.broker).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  function fillBrokers(selected) {
+    const f = $('#opForm'), names = brokerNames();
+    f.broker.innerHTML = `<option value="">Sin indicar</option>${names.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}<option value="${NEW_BROKER}">Otro…</option>`;
+    f.broker.value = names.length ? selected : NEW_BROKER;
+    f.brokerNew.value = '';
+    f.brokerNew.classList.toggle('hidden', f.broker.value !== NEW_BROKER);
+  }
+  function readBroker() {
+    const f = $('#opForm');
+    if (f.broker.value !== NEW_BROKER) return f.broker.value;
+    const name = f.brokerNew.value.trim();
+    return brokerNames().find((b) => b.toLowerCase() === name.toLowerCase()) || name;
+  }
+  /** En una operación nueva, el bróker sigue al activo mientras no se elija otro a mano. */
+  function followBroker() {
+    if (opCtx && !opCtx.op && !opCtx.brokerSet) fillBrokers(assetBroker($('#opForm').assetId.value) || lastBroker());
+  }
 
   function setOpType(type) {
     const f = $('#opForm');
@@ -1778,13 +1799,16 @@
       id: opCtx.op ? opCtx.op.id : '__new__',
       seq: opCtx.op ? opCtx.op.seq : Date.now(),
       type, date: f.date.value, assetId: f.assetId.value,
-      broker: f.broker.value.trim(), notes: f.notes.value.trim(),
+      broker: readBroker(), notes: f.notes.value.trim(),
     };
     const fx = a && a.currency !== 'EUR' ? pn(f.fx.value) : 1;
     if (type === 'buy' || type === 'sell') Object.assign(base, { qty: pn(f.qty.value), price: pn(f.price.value), fx, fee: pn(f.fee.value) || 0, tax: pn(f.tax.value) || 0 });
     if ((type === 'buy' || type === 'sell') && pn(f.feeQty.value)) base.feeQty = Math.abs(pn(f.feeQty.value));
     if (type === 'transfer') Object.assign(base, { qty: pn(f.tqty.value), qtyIn: pn(f.tqtyIn.value), amount: pn(f.tamount.value) || 0, toAssetId: f.toAssetId.value, dateIn: f.tdateIn.value || f.date.value });
-    if (type === 'adjust') Object.assign(base, { qty: pn(f.aqty.value), amount: pn(f.aamount.value) || 0 });
+    if (type === 'adjust') {
+      const q = pn(f.aqty.value) || 0, add = f.adir.value === 'in';
+      Object.assign(base, { qty: add ? q : -Math.abs(q), amount: add ? pn(f.aamount.value) || 0 : 0 });
+    }
     if (type === 'dividend') Object.assign(base, { amount: pn(f.amount.value), withholding: pn(f.withholding.value) || 0, withholdingES: pn(f.withholdingES.value) || 0, qty: pn(f.dqty.value), fx, fee: pn(f.fee.value) || 0 });
     if (type === 'split') base.ratio = pn(f.ratio.value);
     return { op: base, asset: a };
@@ -1804,7 +1828,10 @@
       if (op.dateIn < op.date) return 'La fecha de entrada no puede ser anterior a la de salida.';
       return null;
     }
-    if (op.type === 'adjust') return op.qty ? null : 'Indica la cantidad (negativa para restar).';
+    if (op.type === 'adjust') {
+      if (!op.qty) return 'Indica la cantidad.';
+      return op.qty < 0 && $('#opForm').adir.value === 'in' ? 'Escribe la cantidad sin signo. Para restar, elige «Quitar unidades».' : null;
+    }
     if (op.type !== 'split' && a.currency !== 'EUR' && !(op.fx > 0)) return `Indica el tipo de cambio ${a.currency}/€ de esa fecha (botón BCE).`;
     return null;
   }
@@ -1812,6 +1839,7 @@
   function updateOpForm() {
     if (!opCtx) return;
     const f = $('#opForm');
+    $('#adjCost').classList.toggle('hidden', f.adir.value !== 'in');
     const sim = opCtx.autoFee && assetById(f.assetId.value); // al simular, la comisión de venta se rellena sola
     if (sim) {
       const fee = sellFee(sim), eur = FIFO.toEur((pn(f.qty.value) || 0) * (pn(f.price.value) || 0), sim.currency === 'EUR' ? 1 : pn(f.fx.value) || 1);
@@ -1883,14 +1911,22 @@
     $$('#opType button').forEach((b) => b.addEventListener('click', () => setOpType(b.dataset.type)));
     f.fee.addEventListener('input', () => { if (opCtx) opCtx.autoFee = false; });
     f.addEventListener('input', updateOpForm);
+    f.broker.addEventListener('change', () => {
+      if (opCtx) opCtx.brokerSet = true;
+      const other = f.broker.value === NEW_BROKER;
+      f.brokerNew.classList.toggle('hidden', !other);
+      if (other) f.brokerNew.focus();
+    });
+    f.brokerNew.addEventListener('input', () => { if (opCtx) opCtx.brokerSet = true; });
     f.assetId.addEventListener('change', () => {
+      followBroker();
       const a = assetById(f.assetId.value);
       if (a && a.currency !== 'EUR' && !f.fx.value) f.fx.value = toInput(S.data.settings.fxRates[a.currency]);
       updateOpForm();
     });
     $('#opNewAsset').addEventListener('click', () => {
       const d = $('#opDialog');
-      openAsset(null, (a) => { const dest = f.toAssetId.value; fillAssetSelect(f.assetId, a.id); fillDestSelect(f.toAssetId, dest); updateOpForm(); if (!d.open) d.showModal(); });
+      openAsset(null, (a) => { const dest = f.toAssetId.value; fillAssetSelect(f.assetId, a.id); fillDestSelect(f.toAssetId, dest); followBroker(); updateOpForm(); if (!d.open) d.showModal(); });
     });
     $('#fxFetch').addEventListener('click', async () => {
       const a = assetById(f.assetId.value);

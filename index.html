@@ -139,8 +139,9 @@
       <label class="field"><span>Fecha de entrada</span><input type="date" name="tdateIn"></label>
     </div>
     <div class="grid2" data-for="adjust">
-      <label class="field"><span>Cantidad (+ suma, − resta)</span><input name="aqty" inputmode="decimal" autocomplete="off" placeholder="-0,0002"></label>
-      <label class="field"><span>Coste asignado (€) <em>(solo si suma)</em></span><input name="aamount" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span>Qué quieres hacer</span><select name="adir"><option value="out">Quitar unidades</option><option value="in">Añadir unidades</option></select></label>
+      <label class="field"><span>Cantidad</span><input name="aqty" inputmode="decimal" autocomplete="off" placeholder="p. ej. 1"></label>
+      <label class="field" id="adjCost"><span>Lo que te costaron (€)</span><input name="aamount" inputmode="decimal" autocomplete="off" placeholder="0 si fueron gratis"></label>
     </div>
     <div data-for="split">
       <label class="field"><span>Acciones nuevas por cada antigua</span><input name="ratio" inputmode="decimal" placeholder="4 = split 4x1 · 0,1 = contrasplit 1x10"></label>
@@ -156,10 +157,10 @@
       <label class="field" data-for="buy sell"><span>Impuestos / tasas (€)</span><input name="tax" inputmode="decimal" placeholder="Tasa Tobin, FTT…" autocomplete="off"></label>
     </div>
     <div class="grid2">
-      <label class="field"><span>Bróker</span><input name="broker" list="brokerList" autocomplete="off"></label>
+      <label class="field"><span>Bróker</span><select name="broker"></select>
+        <input name="brokerNew" class="hidden" autocomplete="off" placeholder="Nombre del bróker" aria-label="Nombre del bróker nuevo"></label>
       <label class="field"><span>Notas</span><input name="notes" autocomplete="off"></label>
     </div>
-    <datalist id="brokerList"></datalist>
     <div class="preview" id="opPreview"></div>
     <footer class="modal-foot">
       <button type="button" class="btn danger ghost hidden" id="opDelete">Eliminar</button>
