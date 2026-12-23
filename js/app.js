@@ -227,7 +227,7 @@
   /** Precio vigente: siempre el leído de Yahoo o de la gestora; el escrito a mano solo si no hay ninguno leído. */
   function priceOf(a) {
     const q = a.yahoo && S.quotes && S.quotes.precios[a.yahoo];
-    if (q && q.p > 0 && q.m === a.currency) return { price: q.p, date: q.f, at: q.t, from: q.o, auto: true };
+    if (q && q.p > 0 && q.m === a.currency) return { price: q.p, date: q.f, at: q.t, from: q.o, prev: q.a, prevDate: q.af, auto: true };
     return { price: a.price, date: a.price ? a.priceDate : null, auto: false };
   }
   const hhmm = (d) => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
@@ -238,6 +238,28 @@
     const old = Date.now() - Date.parse(p.date) > 8 * 864e5;
     const at = p.at ? new Date(p.at * 1000) : null, isToday = at && at.toDateString() === new Date().toDateString();
     return `<span class="price-note ${old ? 'old' : ''}" title="${p.auto ? 'Precio de ' + esc(p.from || 'Yahoo Finance') : 'Precio escrito a mano o importado'} del ${fd(p.date)}${at ? ' a las ' + hhmm(at) : ''}">${p.auto ? 'auto' : 'manual'} · ${isToday ? hhmm(at) : fd(p.date).slice(0, old ? 10 : 5)}</span>`;
+  }
+
+  /** Lo que ha cambiado el precio desde el día anterior con precio: {diff, rate, date, from}. null si no se sabe. */
+  function dayMove(a) {
+    let { price, date, prev, prevDate } = priceOf(a);
+    if (S.demo && S.hist && S.hist.series[a.id]) { // la demo no tiene precios leídos: salen de su historial de ejemplo
+      const s = S.hist.series[a.id], n = s.length - 1;
+      if (s[n] > 0 && s[n - 1] > 0) { prev = price * s[n - 1] / s[n]; date = S.hist.dias[n]; prevDate = S.hist.dias[n - 1]; }
+    }
+    return price > 0 && prev > 0 && prevDate ? { diff: price - prev, rate: price / prev - 1, date, from: prevDate } : null;
+  }
+  /** Franja de la ficha con lo que ha subido o bajado hoy. */
+  function dayStrip(a) {
+    const m = dayMove(a);
+    if (!m) return '';
+    const digits = priceOf(a).price < 1 ? 4 : 2, dir = Math.abs(m.rate) < 0.00005 ? 'flat' : m.diff > 0 ? 'up' : 'down';
+    const yest = new Date(Date.parse(today()) - 864e5).toISOString().slice(0, 10), dm = (d) => fd(d).slice(0, 5);
+    const when = m.date === today() ? 'Hoy' : m.date === yest ? 'Ayer' : 'El ' + dm(m.date);
+    const amount = new Intl.NumberFormat('es-ES', { style: 'currency', currency: a.currency || 'EUR', minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: 'always', signDisplay: 'exceptZero' }).format(m.diff);
+    const word = (m.date === today() ? { up: 'sube', down: 'baja', flat: 'no cambia' } : { up: 'subió', down: 'bajó', flat: 'no cambió' })[dir];
+    return `<div class="day ${dir}" title="Precio del ${fd(m.date)} comparado con el del ${fd(m.from)}"><span class="day-ic"><i class="ic ic-${dir}"></i></span>
+      <span class="day-when">${when} ${word}<small>frente al ${dm(m.from)}</small></span><span class="day-num"><b>${pct(dir === 'flat' ? 0 : m.rate)}</b><span>${amount}</span></span></div>`;
   }
 
   /** «1» = 1 € por venta; «0,1%» = porcentaje del importe. Vacío o no válido: null. */
@@ -2091,6 +2113,7 @@
         <div class="tk">${badge(a)}<div class="grow"><div class="tk-name">${esc(a.ticker)}</div><div class="tk-sub">${esc(a.name || '')}</div></div>
           ${st === 'open' ? '<span class="pill buy">En cartera</span>' : st === 'closed' ? '<span class="pill">Cerrada</span>' : ''}${a.watch ? ' <span class="pill split">★ Sigo</span>' : ''}</div>
         <div class="meta"><span class="muted">Precio</span><span class="price-cell"><b>${price ? cur(price, a.currency) : '—'}</b>${priceNote(a)}</span></div>
+        ${dayStrip(a)}
         ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="${dist > 0 ? 'neg' : 'pos'} small">(${pct(dist)})</span></span></div>` : ''}
         ${p && p.open ? `<div class="meta"><span class="muted">Posición</span><span>${qf(p.qty)} acc. · ${M(p.value ?? p.cost)}</span></div>` : ''}
         ${heldRow(p)}
