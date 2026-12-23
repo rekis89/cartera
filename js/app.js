@@ -1022,20 +1022,30 @@
     const years = gainYears();
     if (!years.length) return '';
     const y = gainYear(years), g = gains(y, broker), sc = broker === COUNTED ? brokerScope() : null;
-    const list = [...g.assets.values()].sort((a, b) => b.total - a.total);
     const cols = y ? [] : years.slice().reverse();
+    // Orden de la tabla: el elegido en la cabecera (S.ui.gainSort) si esa columna está a la vista; si no, lo más ganado primero
+    const ticker = (x) => (assetById(x.id) || { ticker: '?' }).ticker;
+    const sorts = { asset: null, sales: (x) => x.sales, ...(y ? { cost: (x) => x.cost, sold: (x) => x.sold, div: (x) => x.div, rate: (x) => (x.cost ? (x.total - x.div) / x.cost : undefined) } : Object.fromEntries(cols.map((c) => ['y' + c, (x) => x.years[c]]))), total: (x) => x.total };
+    const by = S.ui.gainSort && S.ui.gainSort.key in sorts ? S.ui.gainSort : { key: 'total', up: false };
+    const list = [...g.assets.values()].sort((a, b) => {
+      const abc = ticker(a).localeCompare(ticker(b)), f = sorts[by.key];
+      if (!f) return by.up ? abc : -abc;
+      const u = f(a), v = f(b);
+      return u === undefined || v === undefined ? (u === undefined) - (v === undefined) || abc : (by.up ? u - v : v - u) || abc; // sin dato, siempre al final
+    });
+    const head = (key, label, tip) => `<th ${key === 'asset' ? '' : 'class="num"'} aria-sort="${by.key !== key ? 'none' : by.up ? 'ascending' : 'descending'}"><button type="button" class="sort ${by.key === key ? 'on' : ''}" data-sort="${key}" title="${tip ? tip + '. ' : ''}Pulsa para ordenar; otra vez, al revés">${label}<i aria-hidden="true">${by.key !== key ? '↕' : by.up ? '▲' : '▼'}</i></button></th>`;
     const sum = (k) => list.reduce((t, r) => t + (r.years[k] || 0), 0);
     const gain = (v, tag, sold) => `<${tag || 'td'} class="num ${cls(v)}">${M(v, { signed: 1 })}${sold ? rate(sold.real, sold.cost) : ''}</${tag || 'td'}>`;
     const soldIn = (k) => list.reduce((t, r) => { const s = r.sold1[k]; return s ? { real: t.real + s.real, cost: t.cost + s.cost } : t; }, { real: 0, cost: 0 });
     const soldAll = (r) => ({ real: r.total - r.div, cost: r.cost });
     const name = (r) => { const a = assetById(r.id) || { ticker: '?' }; return `<td><div class="tk">${badge(a)}<div class="tk-name">${esc(a.ticker)}</div></div></td>`; };
     const table = !detail || !list.length ? '' : `<div class="table-wrap"><table class="gains-table">
-      <thead><tr><th>Activo</th>${y ? `<th class="num">Ventas</th><th class="num">Costó</th><th class="num">Cobrado</th>${g.div ? '<th class="num">Dividendos</th>' : ''}<th class="num">Ganado</th><th class="num" title="Ganado con las ventas sobre lo que costó, sin dividendos">%</th>` : cols.map((c) => `<th class="num">${c}</th>`).join('') + '<th class="num">Total</th>'}</tr></thead>
-      <tbody>${list.map((r) => `<tr class="click" data-asset="${r.id}">${name(r)}${y
-        ? `<td class="num">${r.sales}</td><td class="num">${M(r.cost)}</td><td class="num">${M(r.sold)}</td>${g.div ? `<td class="num">${r.div ? M(r.div) : '—'}</td>` : ''}${gain(r.total)}<td class="num ${cls(r.total - r.div)}">${pct(r.cost ? (r.total - r.div) / r.cost : null)}</td>`
+      <thead><tr>${head('asset', 'Activo')}${head('sales', 'Ventas')}${y ? `${head('cost', 'Costó')}${head('sold', 'Cobrado')}${g.div ? head('div', 'Dividendos') : ''}${head('total', 'Ganado')}${head('rate', '%', 'Ganado con las ventas sobre lo que costó, sin dividendos')}` : cols.map((c) => head('y' + c, c)).join('') + head('total', 'Ganado')}</tr></thead>
+      <tbody>${list.map((r) => `<tr class="click" data-asset="${r.id}">${name(r)}<td class="num">${r.sales}</td>${y
+        ? `<td class="num">${M(r.cost)}</td><td class="num">${M(r.sold)}</td>${g.div ? `<td class="num">${r.div ? M(r.div) : '—'}</td>` : ''}${gain(r.total)}<td class="num ${cls(r.total - r.div)}">${pct(r.cost ? (r.total - r.div) / r.cost : null)}</td>`
         : cols.map((c) => (r.years[c] === undefined ? '<td class="num faint">—</td>' : gain(r.years[c], 'td', r.sold1[c]))).join('') + gain(r.total, 'td', soldAll(r))}</tr>`).join('')}</tbody>
-      <tfoot><tr><th>Total</th>${y
-        ? `<th class="num">${g.sales}</th><th class="num">${M(g.cost)}</th><th class="num">${M(g.sold)}</th>${g.div ? `<th class="num">${M(g.div)}</th>` : ''}${gain(g.total, 'th')}<th class="num ${cls(g.total - g.div)}">${pct(g.cost ? (g.total - g.div) / g.cost : null)}</th>`
+      <tfoot><tr><th>Total</th><th class="num">${g.sales}</th>${y
+        ? `<th class="num">${M(g.cost)}</th><th class="num">${M(g.sold)}</th>${g.div ? `<th class="num">${M(g.div)}</th>` : ''}${gain(g.total, 'th')}<th class="num ${cls(g.total - g.div)}">${pct(g.cost ? (g.total - g.div) / g.cost : null)}</th>`
         : cols.map((c) => gain(sum(c), 'th', soldIn(c))).join('') + gain(g.total, 'th', soldAll(g))}</tr></tfoot></table></div>`;
     const real = g.total - g.div;
     return `<div class="card gains">
@@ -1074,6 +1084,13 @@
     const pm = $('#propsMore');
     if (pm) pm.addEventListener('click', () => { S.ui.opsTab = 'props'; });
     $$('#gainYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
+    $$('.gains [data-sort]').forEach((b) => b.addEventListener('click', () => { // la primera vez: A-Z o de más a menos; luego, al revés
+      const key = b.dataset.sort, left = b.closest('.table-wrap').scrollLeft, was = b.closest('th').getAttribute('aria-sort');
+      S.ui.gainSort = { key, up: was === 'none' ? key === 'asset' : was === 'descending' };
+      render();
+      const again = $(`.gains [data-sort="${key}"]`);
+      if (again) { again.closest('.table-wrap').scrollLeft = left; again.focus({ preventScroll: true }); }
+    }));
     const why = $('.gains-why');
     if (why) why.ontoggle = () => { S.ui.gainsWhy = why.open; };
     const more = $('#gainsMore');
