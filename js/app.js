@@ -1190,6 +1190,8 @@
     if (['Fondo', 'ETF', 'Otro'].includes(a.type) && /monetari|money market|renta fija|fixed income|\bbonos?\b|\bbonds?\b|deuda|treasur|tesoro|letras|remunerad|deposito/.test(text)) return 'fija';
     return 'variable';
   }
+  /** Opciones para elegir el grupo de un activo; la primera dice cuál le toca solo. */
+  const groupOptions = (a) => `<option value="">Automático: ${GROUPS.find(([k]) => k === autoGroup(a))[1]}</option>${GROUPS.map(([k, l]) => `<option value="${k}" ${a.group === k ? 'selected' : ''}>${l}</option>`).join('')}`;
   const groupOf = (a) => (GROUPS.some(([k]) => k === a.group) ? a.group : autoGroup(a));
 
   const p1 = (v) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %';
@@ -1266,7 +1268,6 @@
   function targetsCard() {
     const w = targets(), open = S.result.positions.filter((p) => p.open).map((p) => p.asset);
     const list = S.data.assets.filter((a) => open.includes(a) || a.group).sort((a, b) => a.ticker.localeCompare(b.ticker));
-    const name = (k) => GROUPS.find((g) => g[0] === k)[1];
     return `<div class="card" id="targetsCard"><div class="card-head"><h3>Pesos deseados</h3></div>
       <p>Cómo quieres repartir tus inversiones. Se compara en Resumen con lo que tienes. Tienen que sumar 100 %.</p>
       <form id="targetsForm" class="stack" novalidate>
@@ -1276,7 +1277,7 @@
       </form>
       ${list.length ? `<details style="margin-top:14px" ${S.ui.groupsOpen ? 'open' : ''} id="groupsBox"><summary>En qué grupo va cada activo</summary>
         ${list.map((a) => `<div class="kv"><span title="${esc(a.name || '')}"><b>${esc(a.ticker)}</b></span><select data-group="${esc(a.id)}" aria-label="Grupo de ${esc(a.ticker)}" style="width:auto">
-          <option value="">Automático: ${name(autoGroup(a))}</option>${GROUPS.map(([k, l]) => `<option value="${k}" ${a.group === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`).join('')}</details>` : ''}
+          ${groupOptions(a)}</select></div>`).join('')}</details>` : ''}
     </div>`;
   }
   function bindTargets() {
@@ -2875,6 +2876,7 @@
     f.type.value = a.type || 'Acción'; f.currency.value = a.currency || 'EUR';
     f.price.value = toInput(priceOf(a).price); f.yahoo.value = a.yahoo || ''; f.target.value = toInput(a.target); f.sellFee.value = a.sellFee || ''; f.sector.value = a.sector || '';
     f.watch.checked = !!a.watch; f.notes.value = a.notes || '';
+    fillGroup(a.group);
     $('.cur', f).textContent = `(${f.currency.value})`;
     const own = asset ? assetBroker(asset.id) || NO_BROKER : inBroker || '';
     fillBrokers(own, f, `${asset ? '' : '<option value="">Elige bróker…</option>'}<option value="${NO_BROKER}">Ninguno todavía</option>`);
@@ -2882,6 +2884,11 @@
     f.sellFee.placeholder = asset ? `Automática: ${feeText(sellFee({ ...asset, sellFee: '' }))}` : 'Automática';
     $('#assetDelete').classList.toggle('hidden', !asset);
     $('#assetDialog').showModal();
+  }
+  /** Grupo para los pesos deseados. «Automático» dice cuál le toca según lo escrito en la ficha. */
+  function fillGroup(group) {
+    const f = $('#assetForm');
+    f.group.innerHTML = groupOptions({ ticker: f.ticker.value, name: f.name.value, type: f.type.value, sector: f.sector.value, group });
   }
   /** Con precio automático no se escribe a mano: para hacerlo hay que quitar el código. */
   function lockPrice() {
@@ -2892,6 +2899,7 @@
   function bindAssetForm() {
     const f = $('#assetForm');
     f.yahoo.addEventListener('input', lockPrice);
+    [f.ticker, f.name, f.type, f.sector].forEach((el) => el.addEventListener('input', () => fillGroup(f.group.value)));
     f.broker.addEventListener('change', () => {
       const other = f.broker.value === NEW_BROKER;
       f.brokerNew.classList.toggle('hidden', !other);
@@ -2923,6 +2931,7 @@
         a = { id: uid(), ...data, priceDate: data.price ? today() : null };
         S.data.assets.push(a);
       }
+      if (f.group.value) a.group = f.group.value; else delete a.group;
       const cb = assetCtx.onSaved; assetCtx = null;
       commit();
       if (cb) setTimeout(() => cb(a), 0);
