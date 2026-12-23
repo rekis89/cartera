@@ -416,6 +416,16 @@
   /* ---------------- GitHub ---------------- */
   const ghCfg = () => S.data.settings.github || {};
   const ghReady = () => { const g = ghCfg(); return !!(g.owner && g.repo && g.token); };
+  const localDay = (ms) => new Date(ms).toLocaleDateString('sv-SE'); // AAAA-MM-DD en hora local
+  /** Cuándo caduca la llave de GitHub: la fecha apuntada en Ajustes o, si no hay, un año desde que se puso (GitHub no deja leerla). */
+  function keyInfo() {
+    const g = ghCfg(), k = S.data.settings.keyExpires || {};
+    const date = k.date && k.at === (g.tokenAt || '') ? k.date : g.tokenAt ? localDay(Date.parse(g.tokenAt) + 365 * 864e5) : '';
+    const days = date ? Math.round((Date.parse(date) - Date.parse(localDay(Date.now()))) / 864e5) : null;
+    const text = days === null ? '' : days > 1 ? `faltan ${days} días` : days === 1 ? 'mañana' : days === 0 ? 'hoy' : days === -1 ? 'ayer' : `hace ${-days} días`;
+    return { date, days, text, soon: days !== null && days <= KEY_WARN };
+  }
+  const KEY_WARN = 30; // días de antelación del aviso
   let syncTimer = null;
   function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => { syncTimer = null; ghPush(); }, 1200); }
 
@@ -1258,6 +1268,7 @@
   }
   afterRender.resumen = () => {
     bindGains(); bindScopeNote();
+    const tk = $('#toKey'); if (tk) tk.addEventListener('click', () => { S.ui.toKey = true; });
     if (!S.data.ops.length) return;
     const sc = brokerScope();
     bindEvo(); bindPlan(totals()); bindGoal(totals());
@@ -1593,6 +1604,10 @@
       if (!ghReady() && (!lb || Date.now() - Date.parse(lb) > 30 * 864e5)) {
         out.push(['warn', '!', `Tus datos solo están en este navegador${lb ? ' y tu última copia es de hace más de 30 días' : ''}. Haz una <a href="#ajustes">copia de seguridad</a> o activa la <a href="#ajustes">cartera online</a>.`]);
       }
+    }
+    if (!S.demo && ghReady()) {
+      const k = keyInfo();
+      if (k.soon) out.unshift(['warn', '!', `La llave de tu cartera online ${k.days < 0 ? 'caducó' : 'caduca'} el <b>${fd(k.date)}</b> (${k.text}). No pierdes nada, pero ${k.days < 0 ? 'los cambios se guardan solo en este dispositivo hasta que la renueves' : 'conviene renovarla antes'}. <a href="#ajustes" id="toKey">Cómo renovarla</a>`]);
     }
     const openAssets = t.open.map((p) => p.asset);
     const mism = openAssets.filter((a) => { const q = a.yahoo && S.quotes && S.quotes.precios[a.yahoo]; return q && q.m !== a.currency; });
@@ -2749,6 +2764,7 @@
 
   /* ===================== VISTA: AJUSTES ===================== */
   function viewAjustes() {
+    const key = keyInfo();
     const st = S.data.settings, g = st.github || {};
     return `<div class="settings">
       <div class="card"><div class="card-head"><h3>Copias de seguridad</h3></div>
@@ -2778,7 +2794,8 @@
             <label class="field"><span>Repositorio privado</span><input name="repo" value="${esc(g.repo || 'cartera-datos')}" autocapitalize="none"></label>
           </div>
           <label class="field"><span>Llave (token) de GitHub</span><input name="token" type="password" value="${esc(g.token || '')}" placeholder="github_pat_…" autocomplete="off"></label>
-          <p class="hint"><a href="https://github.com/settings/personal-access-tokens/new?name=Cartera&amp;description=Cartera%20FIFO&amp;expires_in=365&amp;contents=write" target="_blank" rel="noopener">Crear la llave en GitHub</a>: elige <b>Only select repositories</b> → solo el repositorio privado, con permiso <b>Contents: Read and write</b>.</p>
+          <label class="field"><span>La llave caduca el</span><input name="expires" type="date" value="${esc(ghReady() ? key.date : '')}"></label>
+          <p class="hint"><a href="${KEY_URL}" target="_blank" rel="noopener">Crear la llave en GitHub</a>: elige <b>Only select repositories</b> → solo el repositorio privado, con permiso <b>Contents: Read and write</b>.</p>
           <details><summary>Opciones avanzadas</summary>
             <div class="grid2" style="margin-top:10px">
               <label class="field"><span>Fichero</span><input name="path" value="${esc(g.path || 'cartera.vault.json')}"></label>
@@ -2800,6 +2817,7 @@
             ${pagesSite().upload ? `<a class="btn ghost sm" href="${esc(pagesSite().upload)}" target="_blank" rel="noopener">Subirlo a GitHub</a>` : ''}
           </div>
         </div>
+        ${ghReady() && !S.demo ? keyHelp(key) : ''}
       </div>
 
       <div class="card"><div class="card-head"><h3>Cálculo fiscal</h3></div>
@@ -2887,6 +2905,7 @@
       const prev = JSON.stringify([ghCfg().owner, ghCfg().repo, ghCfg().path, ghCfg().branch]);
       st.github = { owner: fd2.get('owner').trim(), repo: fd2.get('repo').trim(), path: fd2.get('path').trim() || 'cartera.vault.json', branch: fd2.get('branch').trim(), token: fd2.get('token').trim() };
       st.github.tokenAt = st.github.token === old.token && old.tokenAt ? old.tokenAt : new Date().toISOString();
+      st.keyExpires = fd2.get('expires') ? { date: fd2.get('expires'), at: st.github.tokenAt } : undefined;
       st.autoSync = !!fd2.get('autoSync');
       S.ghSha = null;
       if (!ghReady()) { toast('Completa usuario, repositorio y token', true); return; }
@@ -2895,6 +2914,11 @@
       if (await ghPush()) { toast('Cartera guardada online'); syncPrices(true); }
       if (S.data) render();
     });
+    // Al pegar otra llave se propone un año desde hoy, salvo que ya se haya escrito la fecha
+    const gf = $('#ghForm').elements; let dated = false;
+    gf.expires.addEventListener('input', () => { dated = true; });
+    gf.token.addEventListener('input', () => { if (!dated) gf.expires.value = gf.token.value.trim() === (ghCfg().token || '') ? keyInfo().date : localDay(Date.now() + 365 * 864e5); });
+    if (S.ui.toKey) { S.ui.toKey = false; setTimeout(() => { const c = $('#keyHelp'); if (c) c.scrollIntoView({ block: 'start' }); }, 60); }
     const pull = $('#ghPull'); if (pull) pull.addEventListener('click', () => ghPull(true).then(syncPrices));
     $('#accessBtn').addEventListener('click', () => createAccess());
     const off = $('#ghOff'); if (off) off.addEventListener('click', () => { st.github = {}; S.ghSha = null; clearTimeout(syncTimer); syncTimer = null; Vault.Store.setSynced(null); commit(); refreshBadge(); });
@@ -2906,6 +2930,28 @@
       if (ok) { S.data.ops = []; S.data.assets = []; S.data.props = []; S.data.settings.brokerOrder = []; S.data.settings.offBrokers = []; commit(); toast('Datos borrados'); }
     });
   };
+
+  /* ---------------- Renovar la llave ---------------- */
+  const KEY_URL = 'https://github.com/settings/personal-access-tokens/new?name=Cartera&amp;description=Cartera%20FIFO&amp;expires_in=365&amp;contents=write';
+  /** Ajustes → Cartera online: la fecha límite y los pasos para cambiar la llave. */
+  function keyHelp(k) {
+    const up = pagesSite().upload;
+    return `<div class="stack key-help" id="keyHelp">
+      <h4 class="step">3 · Renovar la llave una vez al año</h4>
+      ${k.date ? `<div class="alert ${k.soon ? 'warn' : 'info'}"><span class="ico">${k.soon ? '!' : 'i'}</span><div>Fecha límite: <b>${fd(k.date)}</b> (${k.text}). ${k.soon ? '' : `Te avisaré en Resumen ${KEY_WARN} días antes.`}</div></div>` : '<p>Pon arriba, en «La llave caduca el», la fecha que indica GitHub y te avisaré antes.</p>'}
+      <details ${k.soon || S.ui.toKey ? 'open' : ''}><summary>Cómo renovarla, paso a paso</summary>
+        <ol class="key-steps">
+          <li>Mejor desde el ordenador, pulsa <a href="${KEY_URL}" target="_blank" rel="noopener">Crear la llave en GitHub</a> y entra en tu cuenta.</li>
+          <li>En <b>Repository access</b> elige <b>Only select repositories</b> y marca solo <b>${esc(ghCfg().repo)}</b>. En los permisos, <b>Contents</b> tiene que estar en <b>Read and write</b>.</li>
+          <li>Pulsa <b>Generate token</b> y copia la llave: empieza por <b>github_pat_</b> y solo se enseña una vez. No la pegues en ningún otro sitio.</li>
+          <li>Vuelve aquí y pégala arriba, en <b>«Llave (token) de GitHub»</b>, en lugar de la antigua. Comprueba la fecha en <b>«La llave caduca el»</b> y pulsa <b>«Guardar conexión»</b>.</li>
+          <li>Pulsa <b>«Crear acceso.json»</b> y escribe la contraseña de tu cartera. Se descargará un fichero.</li>
+          <li>${up ? `Entra en <a href="${esc(up)}" target="_blank" rel="noopener">Subirlo a GitHub</a>` : 'Entra en el repositorio de la web, en <b>Add file → Upload files</b>'}, arrastra ese fichero y pulsa <b>Commit changes</b>. Tiene que llamarse <b>acceso.json</b>, sin un «(1)» detrás.</li>
+        </ol>
+        <p class="hint">En unos minutos, tus otros dispositivos cogerán la llave nueva al entrar con la contraseña.</p>
+        <p class="hint"><b>¿Y si se pasa la fecha?</b> No pierdes nada: entras igual en los dispositivos que ya usas y los cambios se guardan ahí. Solo dejan de sincronizarse y de llegar precios nuevos. Hasta renovarla, apunta operaciones en un solo dispositivo.</p>
+      </details></div>`;
+  }
 
   /* ---------------- Acceso solo con contraseña ---------------- */
   const MIN_ONLINE = 12; // el fichero de acceso es público: la contraseña es lo único que lo protege

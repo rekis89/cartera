@@ -145,7 +145,7 @@
     async err(r) {
       let m = `GitHub respondió ${r.status}`;
       try { const j = await r.json(); if (j.message) m += `: ${j.message}`; } catch (e) { /* sin cuerpo */ }
-      if (r.status === 401) m += ' (token incorrecto o caducado)';
+      if (r.status === 401) m += ' (la llave no vale o ha caducado: mira en Ajustes cómo renovarla)';
       if (r.status === 404) m += ' (repositorio no encontrado o el token no tiene acceso)';
       if (r.status === 409) m += ' (conflicto: alguien subió una versión más nueva; descarga primero)';
       return m;

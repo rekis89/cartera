@@ -65,7 +65,7 @@ En unos minutos, cualquier dispositivo que abra la web pedirá solo la contrase�
 - Cada cambio se guarda online solo. Al volver a la app se cargan los cambios hechos en otros dispositivos.
 - Si dos dispositivos cambian la cartera a la vez, la app pregunta con cuál te quedas y descarga una copia si descartas la de ese dispositivo.
 - **Al cambiar la contraseña** se descarga un `acceso.json` nuevo: súbelo en lugar del anterior.
-- **Cuando la llave caduque**, crea otra, pégala en Ajustes y vuelve a crear y subir `acceso.json`.
+- **Cuando la llave caduque**, crea otra, pégala en Ajustes y vuelve a crear y subir `acceso.json`. En **Ajustes → Cartera online** tienes la fecha límite y los pasos, y Resumen avisa 30 días antes. Si se pasa la fecha no se pierde nada: solo deja de sincronizar.
 
 ## Precios automáticos (Yahoo Finance)
 

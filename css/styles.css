@@ -590,3 +590,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .res-sum { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 8px; } .res-sum > i { display: none; }
   .res-sum > div { display: flex; justify-content: space-between; gap: 12px; } .res-sum dd { margin: 0; }
 }
+
+/* Ajustes: cómo renovar la llave */
+.key-help { margin-top: 18px; scroll-margin-top: 84px; }
+.key-steps { margin: 12px 0; padding-left: 22px; } .key-steps li { margin: 0 0 9px; padding-left: 4px; line-height: 1.5; } .key-steps li::marker { color: var(--muted); font-weight: 600; }
