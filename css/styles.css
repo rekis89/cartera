@@ -578,19 +578,13 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 @media (max-width: 900px) { .mix-groups { grid-template-columns: 1fr 1fr; gap: 18px 14px; } .mix-now .small { display: block; } }
 @media print { .mix i, .mix-name i { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 
-/* Fiscalidad: resultado de cada año y total */
+/* Fiscalidad: resultado del año elegido */
 .res-card { margin-bottom: 16px; }
-.res-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.res-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.res-tile:hover { border-color: var(--border-strong); } .res-tile.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.res-name { display: flex; align-items: center; gap: 6px; min-height: 22px; font-size: 13px; font-weight: 600; color: var(--muted); } .res-tile small { color: var(--muted); font-size: 12px; }
-.res-tile b { font-size: 22px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.res-sum { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 16px 0 0; }
-.res-sum dt { color: var(--muted); font-size: 12.5px; } .res-sum dt b { color: var(--text); }
-.res-sum dd { margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; } .res-sum > i { font-style: normal; color: var(--muted); }
+.res-sum { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 0; }
+.res-sum dt { color: var(--muted); font-size: 12.5px; } .res-sum > i { font-style: normal; color: var(--muted); }
+.res-sum dd { margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .res-card .hint { margin: 12px 0 0; }
 @media (max-width: 640px) {
-  .res-tiles { grid-template-columns: 1fr 1fr; } .res-tile { padding: 10px 12px; } .res-tile b { font-size: 18px; } .res-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .res-sum { flex-direction: column; align-items: stretch; gap: 8px; } .res-sum > i { display: none; }
-  .res-sum > div { display: flex; justify-content: space-between; gap: 12px; } .res-sum dd { margin: 0; } .res-sum > div:last-child { border-top: 1px solid var(--border-strong); padding-top: 8px; }
+  .res-sum { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 8px; } .res-sum > i { display: none; }
+  .res-sum > div { display: flex; justify-content: space-between; gap: 12px; } .res-sum dd { margin: 0; }
 }

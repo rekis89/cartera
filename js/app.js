@@ -2077,18 +2077,16 @@
     t.prop = props.length ? Object.fromEntries(Object.keys(props[0]).map((k) => [k, props.reduce((s, p) => s + p[k], 0)])) : null;
     return t;
   }
-  /** Lo ganado o perdido cada año y en total, con las cifras de Hacienda. Cuentan siempre todos los brókeres (no mira los elegidos para Resumen). */
-  function resultCard(years, y) {
-    const all = taxTotal(), r = y === 'all' ? all : S.tax[y], g = gains(y === 'all' ? '' : String(y));
-    const of = (x) => x.netGains + x.divGross - x.divFees, res = of(r), div = r.divGross - r.divFees;
-    const word = (v) => (v < -0.005 ? 'Perdido' : v > 0.005 ? 'Ganado' : 'Sin ganancias ni pérdidas');
-    const tile = (k, label, v) => `<button type="button" class="res-tile ${k === y ? 'on' : ''}" data-res="${k}" aria-pressed="${k === y}"><span class="res-name">${label}${k === thisYear() ? ' <span class="pill">en curso</span>' : ''}</span><b class="${cls(v)}">${M(v, { signed: 1 })}</b><small>${word(v)}</small></button>`;
+  /** Lo ganado o perdido en el año elegido ('all' = todos), con las cifras de Hacienda. Cuentan siempre todos los brókeres (no mira los elegidos para Resumen). */
+  function resultCard(y) {
+    const r = y === 'all' ? taxTotal() : S.tax[y], g = gains(y === 'all' ? '' : String(y));
+    const div = r.divGross - r.divFees, res = r.netGains + div;
     const part = (label, value, color) => `<div><dt>${label}</dt><dd class="${color}">${value}</dd></div>`;
     // Por qué puede no coincidir con lo ganado que sale en Posiciones
     const why = [Math.abs(g.tax - (g.total - g.div)) > 0.005 && 'la regla de los dos meses, que cambia de fecha parte de las pérdidas', Math.abs(div - g.div) > 0.005 && 'los impuestos que ya te quitaron de los dividendos'].filter(Boolean);
-    return `<div class="card res-card"><div class="card-head"><h3>Resultado de cada año<span class="sub">Ganancias menos pérdidas${all.divCount ? ', más dividendos' : ''}, antes de impuestos. Cuentan siempre todos tus brókeres.</span></h3></div>
-      <div class="res-tiles">${years.slice().reverse().map((k) => tile(k, k, of(S.tax[k]))).join('')}${tile('all', 'Total', of(all))}</div>
-      <dl class="res-sum">${part('Ganancias', M(r.gains), cls(r.gains))}<i>−</i>${part('Pérdidas computables', M(-r.losses), cls(r.losses))}${r.divCount ? `<i>+</i>${part(r.divFees > 0.005 ? 'Dividendos menos gastos' : 'Dividendos', M(div), cls(div))}` : ''}<i>=</i>${part(`<b>Resultado ${y === 'all' ? 'total' : 'de ' + y}</b>`, M(res, { signed: 1 }), cls(res))}</dl>
+    return `<div class="card res-card"><div class="card-head"><h3>${y === 'all' ? 'Resultado de todos los años' : `Resultado de ${y}${y === thisYear() ? ' <span class="pill">en curso</span>' : ''}`}<span class="sub">Lo ${res < -0.005 ? 'perdido' : 'ganado'} antes de impuestos. Cuentan siempre todos tus brókeres.</span></h3></div>
+      <div class="gains-row"><div class="gains-total ${cls(res)}">${M(res, { signed: 1 })}</div>
+        <dl class="res-sum"><i>=</i>${part('Ganancias', M(r.gains), cls(r.gains))}<i>−</i>${part('Pérdidas computables', M(-r.losses), cls(r.losses))}${r.divCount ? `<i>+</i>${part(r.divFees > 0.005 ? 'Dividendos menos gastos' : 'Dividendos', M(div), cls(div))}` : ''}</dl></div>
       ${why.length ? `<p class="hint">En Posiciones sale ${M(g.total, { signed: 1 })}. La diferencia es por ${why.join(', y por ')}. Para la Renta vale la cifra de aquí.</p>` : ''}
       ${r.prop ? `<p class="hint">Aparte, con las cuentas de fondeo: ${M(r.prop.cash, { signed: 1 })} (lo cobrado menos cuotas y gastos).</p>` : ''}
     </div>`;
@@ -2113,7 +2111,7 @@
     const cells = (r, tag) => cols.map(([, f, c]) => `<${tag} class="num ${c ? c(r) : ''}">${f(r)}</${tag}>`).join('');
     const gs = Object.entries(groups);
     return `${taxToolbar(years, 'all')}
-    ${resultCard(years, 'all')}
+    ${resultCard('all')}
     <div class="kpis">
       <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(t.gains)}</div><div class="delta muted">${t.salesCount} ventas en total</div></div>
       <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(t.losses)}</div><div class="delta muted">${pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar'}</div></div>
@@ -2327,7 +2325,7 @@
     const line = (label, value, text, kind, color) => `<div class="tax-line ${kind || ''}"><span>${label}<small class="why">${text || ''}</small></span><b class="${color || ''}">${value}</b></div>`;
     return `
     ${taxToolbar(years, y)}
-    ${resultCard(years, y)}
+    ${resultCard(y)}
     <div class="kpis">
       <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(r.gains)}</div><div class="delta muted">${sales.filter((s) => s.computable > 0).length} ventas</div></div>
       <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(r.losses)}</div><div class="delta muted">${r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas'}</div></div>
@@ -2379,12 +2377,6 @@
   }
   afterRender.fiscal = () => {
     $$('#yearSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.taxYear = b.dataset.year === 'all' ? 'all' : +b.dataset.year; render(); }));
-    $$('[data-res]').forEach((b) => b.addEventListener('click', () => {
-      S.ui.taxYear = b.dataset.res === 'all' ? 'all' : +b.dataset.res;
-      render();
-      const again = $(`[data-res="${b.dataset.res}"]`);
-      if (again) again.focus({ preventScroll: true });
-    }));
     $$('[data-year-row]').forEach((tr) => tr.addEventListener('click', () => { S.ui.taxYear = +tr.dataset.yearRow; render(); window.scrollTo(0, 0); }));
     const ob = $('#otherBase');
     if (ob) ob.addEventListener('change', () => {
