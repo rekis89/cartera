@@ -363,6 +363,10 @@
     eq(r.add.oro, 0); eq(sum(r.add), 101); eq(r.needed, 7100); if (r.exact) throw new Error('no llega');
     if (Plan.contribute({ fija: 10, variable: 90 }, want, 50).needed !== null) throw new Error('un grupo a 0 % con dinero no se puede clavar');
     eq(Plan.contribute({}, want, 200).add.variable, 180);
+    const r3 = Plan.rebalance; r = r3({ ...want, x1: 10 }, ['x1']); eq(r.variable, 81); eq(r.oro, 4.5); eq(r.cripto, 4.5); eq(r.fija, 0); eq(r.x1, 10);
+    r = r3({ fija: 0, variable: 81, oro: 4.5, cripto: 4.5 }, []); eq(r.variable, 90); eq(r.oro, 5); // y al borrarlo, como antes
+    for (const x of [0, 0.05, 7.33, 33.3, 99.99, 100]) { r = r3({ ...want, x1: x }, ['x1']); eq(sum(r), 100); eq(r.x1, x); if (Object.values(r).some((v) => v < 0)) throw new Error('negativo'); }
+    if (r3({ a: 60, b: 50, c: 0 }, ['a', 'b']) !== null || r3({ a: 60, b: 0 }, ['a']) !== null) throw new Error('no se puede reajustar');
     const s = Plan.share(100, { a: 1, b: 1, c: 1 }); eq(sum(s), 100); eq(s.a, 34); eq(sum(Plan.share(100.01, { a: 1, b: 1, c: 1 })), 100.01); eq(sum(Plan.share(5, { a: 0 })), 0);
   });
 

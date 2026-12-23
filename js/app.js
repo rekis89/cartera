@@ -1242,8 +1242,12 @@
 
   /* ---------------- Pesos: lo que tienes y lo que quieres tener ---------------- */
   const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Metales preciosos'], ['cripto', 'Cripto']];
+  const EXTRA = ['x1', 'x2', 'x3', 'x4']; // huecos para grupos propios, cada uno con su color (.g-x1…)
+  /** Los grupos de siempre y los añadidos en Ajustes (settings.groups = [{id, name}]). El nombre lo escribe el usuario: va con esc(). */
+  const groups = () => [...GROUPS, ...(S.data.settings.groups || []).filter((g) => EXTRA.includes(g.id)).map((g) => [g.id, g.name])];
+  const groupName = (k) => (groups().find(([x]) => x === k) || ['', ''])[1];
   const START_TARGETS = { fija: 0, variable: 90, oro: 5, cripto: 5 };
-  const targets = () => ({ ...START_TARGETS, ...(S.data.settings.targets || {}) });
+  const targets = () => { const saved = S.data.settings.targets || {}; return Object.fromEntries(groups().map(([k]) => [k, saved[k] ?? START_TARGETS[k] ?? 0])); };
   /** Grupo de un activo por su tipo y su nombre (se puede cambiar en Ajustes). */
   function autoGroup(a) {
     const text = Money.norm(`${a.ticker || ''} ${a.name || ''} ${a.sector || ''}`);
@@ -1254,17 +1258,17 @@
     return 'variable';
   }
   /** Opciones para elegir el grupo de un activo; la primera dice cuál le toca solo. */
-  const groupOptions = (a) => `<option value="">Automático: ${GROUPS.find(([k]) => k === autoGroup(a))[1]}</option>${GROUPS.map(([k, l]) => `<option value="${k}" ${a.group === k ? 'selected' : ''}>${l}</option>`).join('')}`;
-  const groupOf = (a) => (GROUPS.some(([k]) => k === a.group) ? a.group : autoGroup(a));
+  const groupOptions = (a) => `<option value="">Automático: ${groupName(autoGroup(a))}</option>${groups().map(([k, l]) => `<option value="${k}" ${a.group === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}`;
+  const groupOf = (a) => (groups().some(([k]) => k === a.group) ? a.group : autoGroup(a));
 
   /** Etiquetas de un activo: el grupo (con su color) y el bróker. */
-  const assetTags = (a) => { const g = groupOf(a), b = assetBroker(a.id); return `<div class="tags"><span class="tag" title="Grupo para tus pesos deseados"><i class="dot-g g-${g}"></i>${GROUPS.find(([k]) => k === g)[1]}</span><span class="tag">${b ? `<span class="muted">Bróker:&nbsp;</span>${esc(b)}` : '<span class="faint">Sin bróker</span>'}</span></div>`; };
+  const assetTags = (a) => { const g = groupOf(a), b = assetBroker(a.id); return `<div class="tags"><span class="tag" title="Grupo para tus pesos deseados"><i class="dot-g g-${g}"></i>${esc(groupName(g))}</span><span class="tag">${b ? `<span class="muted">Bróker:&nbsp;</span>${esc(b)}` : '<span class="faint">Sin bróker</span>'}</span></div>`; };
 
   const p1 = (v) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %';
   const worth = (p) => (p.value !== null ? p.value : p.cost);
   /** Euros que hay hoy en cada grupo. */
   function inGroups(t) {
-    const have = { fija: 0, variable: 0, oro: 0, cripto: 0 };
+    const have = Object.fromEntries(groups().map(([k]) => [k, 0]));
     for (const p of t.open) have[groupOf(p.asset)] += worth(p);
     return have;
   }
@@ -1274,7 +1278,7 @@
     if (!t.open.length) return '';
     const want = targets(), have = inGroups(t);
     const total = Object.values(have).reduce((s, v) => s + v, 0) || 1;
-    const rows = GROUPS.map(([k, label]) => ({ k, label, now: have[k] / total * 100, want: want[k], diff: have[k] - total * want[k] / 100, names: t.open.filter((p) => groupOf(p.asset) === k).map((p) => p.asset.ticker) }));
+    const rows = groups().map(([k, l]) => [k, esc(l)]).map(([k, label]) => ({ k, label, now: have[k] / total * 100, want: want[k], diff: have[k] - total * want[k] / 100, names: t.open.filter((p) => groupOf(p.asset) === k).map((p) => p.asset.ticker) }));
     const strip = (label, key) => `<div class="mix-row"><span class="muted small">${label}</span>
       <div class="mix" role="img" aria-label="${label}: ${rows.map((r) => `${r.label} ${p1(r[key])}`).join(', ')}">${rows.filter((r) => r[key] > 0.05).map((r) => `<i class="g-${r.k}" style="flex:${r[key].toFixed(3)} 1 0" title="${r.label}: ${p1(r[key])}"></i>`).join('')}</div></div>`;
     const gap = (r) => (Math.abs(r.now - r.want) < 0.5 ? '<span class="muted">En su sitio</span>' : `<span class="muted">${r.diff > 0 ? '▲ Te sobran' : '▼ Te faltan'}</span> <b>${M(Math.abs(r.diff))}</b>`);
@@ -1293,7 +1297,7 @@
   /** Cómo repartir una aportación entre los grupos y, dentro de cada uno, entre lo que ya tienes. */
   function planHtml(t, amount) {
     const want = targets(), have = inGroups(t), total = Object.values(have).reduce((s, v) => s + v, 0), r = Plan.contribute(have, want, amount);
-    const rows = GROUPS.map(([k, label]) => ({ k, label, add: r.add[k], now: total ? have[k] / total * 100 : 0 })).filter((x) => x.add > 0 || x.now >= 0.05 || want[x.k] > 0);
+    const rows = groups().map(([k, l]) => [k, esc(l)]).map(([k, label]) => ({ k, label, add: r.add[k], now: total ? have[k] / total * 100 : 0 })).filter((x) => x.add > 0 || x.now >= 0.05 || want[x.k] > 0);
     const inside = (x) => {
       if (!x.add) return 'Ya tienes de sobra';
       const mine = t.open.filter((p) => groupOf(p.asset) === x.k && worth(p) >= Math.max(have[x.k] * 0.01, total * 0.001)); // sin contar restos
@@ -1302,7 +1306,7 @@
       return mine.sort((a, b) => worth(b) - worth(a)).map((p) => `${esc(p.asset.ticker)}${mine.length > 1 ? ` ${M(parts[p.assetId])}` : ''}`).join(' · ');
     };
     const end = r.exact ? 'Con esto te quedas justo en los pesos que quieres.'
-      : r.needed === null ? `Tienes dinero en ${GROUPS.filter(([k]) => !(want[k] > 0) && have[k] > 0.005).map(([, l]) => l.toLowerCase()).join(' y ')}, que quieres a 0 %: metiendo dinero su peso baja, pero no llega a cero.`
+      : r.needed === null ? `Tienes dinero en ${groups().filter(([k]) => !(want[k] > 0) && have[k] > 0.005).map(([k, l]) => (EXTRA.includes(k) ? esc(l) : l.toLowerCase())).join(' y ')}, que quieres a 0 %: metiendo dinero su peso baja, pero no llega a cero.`
       : `Para quedarte justo en tus pesos sin vender nada tendrías que meter ${M(r.needed)}.`;
     return `<div class="plan-rows">${rows.map((x) => `<div class="plan-row ${x.add ? '' : 'none'}"><div class="mix-name"><i class="g-${x.k}"></i>${x.label}</div>
         <b class="plan-add">${M(x.add)}</b>
@@ -1332,34 +1336,106 @@
 
   /** Tarjeta de Ajustes para escribir los pesos deseados y mover activos de grupo. */
   function targetsCard() {
-    const w = targets(), open = S.result.positions.filter((p) => p.open).map((p) => p.asset);
+    const w = targets(), own = S.data.settings.groups || [], open = S.result.positions.filter((p) => p.open).map((p) => p.asset);
     const list = S.data.assets.filter((a) => open.includes(a) || a.group).sort((a, b) => a.ticker.localeCompare(b.ticker));
     return `<div class="card" id="targetsCard"><div class="card-head"><h3>Pesos deseados</h3></div>
-      <p>Cómo quieres repartir tus inversiones. Se compara en Resumen con lo que tienes. Tienen que sumar 100 %.</p>
+      <p>Cómo quieres repartir tus inversiones. Se compara en Resumen con lo que tienes. Cambia un peso y los demás se reajustan solos para sumar 100 %; los que hayas escrito tú no se tocan.</p>
       <form id="targetsForm" class="stack" novalidate>
-        <div class="grid2">${GROUPS.map(([k, l]) => `<label class="field"><span><i class="dot-g g-${k}"></i>${l} (%)</span><input name="${k}" inputmode="decimal" autocomplete="off" value="${toInput(w[k])}"></label>`).join('')}</div>
+        <div class="grid2">${groups().map(([k, l]) => `<label class="field"><span><i class="dot-g g-${k}"></i>${esc(l)} (%)</span><input name="${k}" inputmode="decimal" autocomplete="off" value="${toInput(w[k])}"></label>`).join('')}</div>
         <div class="kv"><span class="muted">Suma</span><b id="targetsSum"></b></div>
-        <div class="btns"><button class="btn primary sm">Guardar pesos</button></div>
+        <div class="btns"><button class="btn primary sm">Guardar pesos</button>${own.length < EXTRA.length ? '<button type="button" class="btn ghost sm" id="newGroup">Añadir grupo</button>' : ''}</div>
       </form>
+      ${own.length ? `<div style="margin-top:14px"><div class="small muted">Grupos que has añadido${own.length === EXTRA.length ? ` (${EXTRA.length} como máximo)` : ''}</div>
+        ${own.map((g) => `<div class="kv broker-row"><span><i class="dot-g g-${g.id}"></i><b>${esc(g.name)}</b></span><span class="row gap-s">
+          <button class="btn ghost sm" data-regroup="${g.id}" aria-label="Cambiar el nombre de ${esc(g.name)}">Cambiar nombre</button>
+          <button class="btn ghost sm" data-ungroup="${g.id}" aria-label="Borrar ${esc(g.name)}">Borrar</button></span></div>`).join('')}</div>` : ''}
       ${list.length ? `<details style="margin-top:14px" ${S.ui.groupsOpen ? 'open' : ''} id="groupsBox"><summary>En qué grupo va cada activo</summary>
         ${list.map((a) => `<div class="kv"><span title="${esc(a.name || '')}"><b>${esc(a.ticker)}</b></span><select data-group="${esc(a.id)}" aria-label="Grupo de ${esc(a.ticker)}" style="width:auto">
           ${groupOptions(a)}</select></div>`).join('')}</details>` : ''}
     </div>`;
   }
+  const pctList = (w) => groups().filter(([k]) => w[k] > 0).map(([k, l]) => `${esc(l)} <b>${toInput(w[k])} %</b>`).join(' · ');
+  const sameGroup = (name, but) => groups().find(([k, l]) => k !== but && Money.norm(l) === Money.norm(name));
+  /** Grupo nuevo: su peso sale de los demás, en proporción a lo que tenía cada uno. `base` son los pesos de partida. */
+  function askGroup(base) {
+    const d = modal(`<header class="modal-head"><h2>Nuevo grupo</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="groupForm" class="stack" novalidate>
+        <label class="field"><span>Nombre</span><input name="name" autocomplete="off" maxlength="30" placeholder="Por ejemplo, Inmobiliario"></label>
+        <label class="field"><span>Peso que quieres (%)</span><input name="pct" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+        <p class="hint" id="groupInfo" aria-live="polite"></p>
+        <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Añadir</button></footer></form>`);
+    const form = $('#groupForm', d), f = form.elements, id = EXTRA.find((x) => !groups().some(([k]) => k === x));
+    const next = () => { const v = f.pct.value.trim() === '' ? 0 : CSV.parseNum(f.pct.value); return v >= 0 && v <= 100 ? Plan.rebalance({ ...base, [id]: Math.round(v * 100) / 100 }, [id]) : null; };
+    const paint = () => {
+      const w = next(), name = f.name.value.trim() || 'Grupo nuevo';
+      $('#groupInfo', d).innerHTML = w ? `Así quedan tus pesos: ${[pctList(w), w[id] > 0 ? `${esc(name)} <b>${toInput(w[id])} %</b>` : ''].filter(Boolean).join(' · ')}.<br>Después elige qué activos van en él, en la ficha de cada uno.` : 'El peso tiene que ir de 0 a 100.';
+    };
+    form.addEventListener('input', paint); paint(); f.name.focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = f.name.value.trim(), w = next(), same = sameGroup(name);
+      if (!name) return toast('Escribe el nombre del grupo.', true);
+      if (same) return toast(`${same[1]} ya está en la lista.`, true);
+      if (!w) return toast('El peso tiene que ir de 0 a 100.', true);
+      const st = S.data.settings;
+      st.groups = [...(st.groups || []), { id, name }]; st.targets = w;
+      closeModal(); commit(); toast('Grupo añadido');
+    });
+  }
+  function renameGroup(id) {
+    const d = modal(`<header class="modal-head"><h2>Cambiar nombre</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="groupNameForm" class="stack" novalidate><label class="field"><span>Nombre del grupo</span><input name="name" autocomplete="off" maxlength="30" value="${esc(groupName(id))}"></label>
+        <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></footer></form>`);
+    const form = $('#groupNameForm', d), input = form.elements.name;
+    input.focus(); input.select();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = input.value.trim(), same = sameGroup(name, id);
+      if (!name) return toast('Escribe el nombre del grupo.', true);
+      if (same) return toast(`${same[1]} ya está en la lista.`, true);
+      S.data.settings.groups = S.data.settings.groups.map((g) => (g.id === id ? { ...g, name } : g));
+      closeModal(); commit(); toast('Nombre cambiado');
+    });
+  }
+  /** Al borrar un grupo, su peso vuelve a los demás en proporción y sus activos, al grupo que les toca solos. */
+  async function dropGroup(id) {
+    const mine = S.data.assets.filter((a) => a.group === id), name = groupName(id), { [id]: gone, ...rest } = targets();
+    const w = Plan.rebalance(rest, []) || { ...START_TARGETS, ...Object.fromEntries(Object.keys(rest).filter((k) => EXTRA.includes(k)).map((k) => [k, 0])) }; // tenía el 100 %: se vuelve a los de partida
+    const ok = await confirmBox('Borrar grupo', `<p>¿Borrar <b>${esc(name)}</b>? No se borra ningún activo ni operación.</p>
+      ${mine.length ? `<p>Cambian de grupo: ${mine.map((a) => `<b>${esc(a.ticker)}</b> a ${esc(groupName(autoGroup(a)))}`).join(', ')}.</p>` : ''}
+      <p>Así quedan tus pesos: ${pctList(w)}.</p>`, 'Borrar', true);
+    if (!ok) return;
+    for (const a of mine) delete a.group;
+    S.data.settings.groups = S.data.settings.groups.filter((g) => g.id !== id);
+    S.data.settings.targets = w;
+    commit(); toast('Grupo borrado');
+  }
   function bindTargets() {
-    const f = $('#targetsForm'), read = () => GROUPS.map(([k]) => (f[k].value.trim() === '' ? 0 : CSV.parseNum(f[k].value)));
+    const f = $('#targetsForm'), keys = groups().map(([k]) => k), touched = new Set(), read = () => keys.map((k) => (f[k].value.trim() === '' ? 0 : CSV.parseNum(f[k].value)));
     const ok = (v) => v.every((x) => x >= 0 && x <= 100) && Math.abs(v.reduce((s, x) => s + x, 0) - 100) < 0.01;
     const paint = () => {
       const v = read(), sum = v.reduce((s, x) => s + x, 0), el = $('#targetsSum');
       el.textContent = isNaN(sum) ? 'Escribe solo números' : sum.toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' %' + (Math.abs(sum - 100) < 0.01 ? '' : sum < 100 ? ` · faltan ${(100 - sum).toLocaleString('es-ES', { maximumFractionDigits: 2 })}` : ` · sobran ${(sum - 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })}`);
       el.className = ok(v) ? 'pos' : 'neg';
     };
-    f.addEventListener('input', paint); paint();
+    /** Al terminar de escribir un peso, los que no se han tocado se reajustan para sumar 100. */
+    const settle = () => {
+      const v = read();
+      if (!touched.size || touched.size === keys.length || ok(v) || !v.every((x) => x >= 0 && x <= 100)) return;
+      const w = Plan.rebalance(Object.fromEntries(keys.map((k, i) => [k, v[i]])), [...touched]);
+      if (w) { for (const k of keys) if (!touched.has(k)) f[k].value = toInput(w[k]); paint(); }
+    };
+    f.addEventListener('input', (e) => { touched.add(e.target.name); paint(); }); paint();
+    f.addEventListener('change', settle);
+    const add = $('#newGroup'); if (add) add.addEventListener('click', () => { const v = read(); askGroup(ok(v) ? Object.fromEntries(keys.map((k, i) => [k, v[i]])) : targets()); });
+    $$('[data-regroup]').forEach((b) => b.addEventListener('click', () => renameGroup(b.dataset.regroup)));
+    $$('[data-ungroup]').forEach((b) => b.addEventListener('click', () => dropGroup(b.dataset.ungroup)));
     f.addEventListener('submit', (e) => {
       e.preventDefault();
+      settle();
       const v = read();
       if (!ok(v)) return toast('Los pesos tienen que ir de 0 a 100 y sumar 100 %.', true);
-      S.data.settings.targets = Object.fromEntries(GROUPS.map(([k], i) => [k, v[i]]));
+      S.data.settings.targets = Object.fromEntries(keys.map((k, i) => [k, v[i]]));
       commit(); toast('Pesos guardados');
     });
     const box = $('#groupsBox'); if (box) box.addEventListener('toggle', () => { S.ui.groupsOpen = box.open; });

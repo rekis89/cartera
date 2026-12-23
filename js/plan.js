@@ -32,5 +32,20 @@
     return { add, after, exact: needed !== null && amount >= needed - 0.01, needed };
   }
 
-  root.Plan = { share, contribute };
+  /**
+   * Reajusta los pesos para que sumen 100 sin tocar los de `keep`: el resto se reparte entre los demás en proporción a lo que tenían,
+   * con un decimal. null si no se puede (los de `keep` pasan de 100, o los demás están todos a 0 y falta algo por repartir).
+   */
+  function rebalance(weights, keep) {
+    const cents = (v) => Math.round(v * 100), free = Object.keys(weights).filter((k) => !keep.includes(k));
+    const rest = 10000 - keep.reduce((s, k) => s + cents(weights[k]), 0), sum = free.reduce((s, k) => s + weights[k], 0);
+    if (rest < 0 || (rest > 0 && !(sum > 0))) return null;
+    const out = { ...weights }, tenths = Math.floor(rest / 10);
+    const parts = share(tenths, Object.fromEntries(free.map((k) => [k, weights[k]])));
+    const top = free.slice().sort((a, b) => weights[b] - weights[a])[0]; // las centésimas sueltas, al mayor
+    for (const k of free) out[k] = (parts[k] * 10 + (k === top ? rest - tenths * 10 : 0)) / 100;
+    return out;
+  }
+
+  root.Plan = { share, contribute, rebalance };
 })(window);
