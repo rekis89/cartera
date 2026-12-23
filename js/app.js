@@ -1179,20 +1179,23 @@
   };
 
   /* ---------------- Pesos: lo que tienes y lo que quieres tener ---------------- */
-  const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Oro'], ['cripto', 'Cripto']];
+  const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Oro y similares'], ['cripto', 'Cripto']];
   const START_TARGETS = { fija: 0, variable: 90, oro: 5, cripto: 5 };
   const targets = () => ({ ...START_TARGETS, ...(S.data.settings.targets || {}) });
   /** Grupo de un activo por su tipo y su nombre (se puede cambiar en Ajustes). */
   function autoGroup(a) {
     const text = Money.norm(`${a.ticker || ''} ${a.name || ''} ${a.sector || ''}`);
     if (a.type === 'Cripto') return 'cripto';
-    if (a.type === 'ETC') return /plata|silver|petrol|\boil\b|brent|\bgas\b|cobre|copper|platin|palad|pallad/.test(text) ? 'variable' : 'oro';
+    if (a.type === 'ETC') return 'oro'; // oro, plata, petróleo… y otras materias primas
     if (['Fondo', 'ETF', 'Otro'].includes(a.type) && /monetari|money market|renta fija|fixed income|\bbonos?\b|\bbonds?\b|deuda|treasur|tesoro|letras|remunerad|deposito/.test(text)) return 'fija';
     return 'variable';
   }
   /** Opciones para elegir el grupo de un activo; la primera dice cuál le toca solo. */
   const groupOptions = (a) => `<option value="">Automático: ${GROUPS.find(([k]) => k === autoGroup(a))[1]}</option>${GROUPS.map(([k, l]) => `<option value="${k}" ${a.group === k ? 'selected' : ''}>${l}</option>`).join('')}`;
   const groupOf = (a) => (GROUPS.some(([k]) => k === a.group) ? a.group : autoGroup(a));
+
+  /** Etiquetas de un activo: el grupo (con su color) y el bróker. */
+  const assetTags = (a) => { const g = groupOf(a), b = assetBroker(a.id); return `<div class="tags"><span class="tag" title="Grupo para tus pesos deseados"><i class="dot-g g-${g}"></i>${GROUPS.find(([k]) => k === g)[1]}</span><span class="tag">${b ? `<span class="muted">Bróker:&nbsp;</span>${esc(b)}` : '<span class="faint">Sin bróker</span>'}</span></div>`; };
 
   const p1 = (v) => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %';
   const worth = (p) => (p.value !== null ? p.value : p.cost);
@@ -1465,7 +1468,7 @@
     };
     const dlg = modal(`
       <header class="modal-head"><div class="tk grow">${badge(a)}<div><h2>${esc(a.ticker)} <span class="muted" style="font-weight:400">· ${esc(a.name || '')}</span></h2>
-        <div class="tk-sub">${esc([assetBroker(a.id), a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div></div></div>
+        <div class="tk-sub">${esc([a.isin, a.type, a.currency, a.sector].filter(Boolean).join(' · '))}</div>${assetTags(a)}</div></div>
         <button class="icon-btn" data-close>✕</button></header>
       <div class="kpis" style="margin:0">
         <div class="kpi"><div class="lbl">Cantidad</div><div class="val">${qf(p ? p.qty : 0)}</div></div>
@@ -2113,6 +2116,7 @@
       return `<div class="card asset-card" data-asset="${a.id}">
         <div class="tk">${badge(a)}<div class="grow"><div class="tk-name">${esc(a.ticker)}</div><div class="tk-sub">${esc(a.name || '')}</div></div>
           ${st === 'open' ? '<span class="pill buy">En cartera</span>' : st === 'closed' ? '<span class="pill">Cerrada</span>' : ''}${a.watch ? ' <span class="pill split">★ Sigo</span>' : ''}</div>
+        ${assetTags(a)}
         <div class="meta"><span class="muted">Precio</span><span class="price-cell"><b>${price ? cur(price, a.currency) : '—'}</b>${priceNote(a)}</span></div>
         ${dayStrip(a)}
         ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="${dist > 0 ? 'neg' : 'pos'} small">(${pct(dist)})</span></span></div>` : ''}

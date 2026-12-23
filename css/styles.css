@@ -541,6 +541,8 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .mix-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
 .mix-name i, .dot-g { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .dot-g { margin-right: 6px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tag { display: inline-flex; align-items: center; max-width: 100%; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 11.5px; font-weight: 550; line-height: 1.4; }
 .mix-now { font-size: 20px; font-weight: 650; letter-spacing: -.01em; margin: 3px 0 1px; }
 .mix-now .small { font-weight: 400; letter-spacing: 0; white-space: nowrap; }
 .mix-tk { margin-top: 3px; overflow-wrap: anywhere; }
