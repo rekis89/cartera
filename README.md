@@ -121,7 +121,9 @@ Debajo, la **calculadora de aportaciones** reparte el dinero que vayas a meter e
 
 ## Cambiar el nombre de un bróker
 
-En Ajustes → Brókeres, «Cambiar» pone otro nombre en sus activos y operaciones. Si te cambiaste de plataforma, escribe la de antes y el primer día en la nueva: las operaciones anteriores quedan con la de antes y los activos, con la de ahora.
+En Ajustes → Brókeres, «Cambiar» pone otro nombre en sus activos y operaciones. Si te cambiaste de plataforma, escribe la de antes y el primer día en la nueva: las operaciones anteriores quedan con la de antes, igual que los activos con los que no hayas vuelto a operar desde entonces.
+
+Lo ganado se reparte por el bróker de cada venta, así que un mismo activo puede tener una parte en cada uno (`FIFO.opBrokers`). Solo se separa si en cada bróker se vendió lo que se había comprado en él; si moviste monedas de uno a otro sin vender, todo cuenta en el bróker del activo. Para Hacienda no cambia nada: el FIFO junta todas tus cuentas.
 
 ## Qué brókeres cuentan en la ganancia general
 

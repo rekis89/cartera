@@ -320,6 +320,28 @@
       eq(last(r.investedOf(A)) + last(r.investedOf(G)), last(r.invested)); eq(last(r.investedOf(G)), 56 * 4 / 5); if (washRule === false) eq(last(r.investedOf(A)), 50.5 + 42.5 + 50);
     }
   });
+  t('Un activo en dos brókeres: cada uno con lo suyo, salvo que se movieran monedas', () => {
+    const op = (id, date, type, qty, price, broker) => ({ id, seq: +id, date, type, assetId: 'b', qty, price, fee: 1, broker });
+    const run = (ops) => {
+      const st = { assets: [{ id: 'b', ticker: 'B', type: 'Cripto', broker: 'Dos', price: 120 }], ops }, r = FIFO.compute(st), at = FIFO.opBrokers(st, r, () => 'Dos');
+      return { st, r, at, key: (id, x) => (x ? at.get(x.opId || x.id) : 'Dos') };
+    };
+    const ops = [op('1', '2025-01-02', 'buy', 2, 100, 'Uno'), op('2', '2025-01-05', 'sell', 2, 90, 'Uno'), op('3', '2025-01-10', 'buy', 1, 100, 'Dos'), op('4', '2025-01-12', 'sell', 0.5, 110, 'Dos')];
+    let x = run(ops), by = FIFO.gainBy(x.r, x.key);
+    eq(by.get('Uno'), -22); eq(by.get('Dos'), (55 - 1 - 50.5) + (60 - 50.5));
+    eq(FIFO.gainParts(x.r, (id, y) => x.key(id, y) === 'Uno').total, -22);
+    const inv = x.r.investedOf((id, y) => x.key(id, y) === 'Dos'); eq(inv.length, 2); eq(inv[1].value, 50.5);
+    const hist = { indice: 'W', nombre: 'W', dias: ['2025-01-02'], series: { W: [1] } };
+    for (const [b, value] of [['Uno', 0], ['Dos', 60]]) {
+      const e = Evolution.build({ only: (id, y) => x.key(id, y) === b, assets: x.st.assets, ops, hist, today: '2025-01-15', value, priceNow: () => 120 });
+      eq(value - e.days.reduce((t, d) => t + d.flow, 0), by.get(b));
+    }
+    x = run([ops[0], op('2', '2025-01-05', 'sell', 2, 90, 'Dos')]); // comprado en uno y vendido en el otro: no se separa
+    by = FIFO.gainBy(x.r, x.key); eq(by.get('Dos'), -22); eq(by.has('Uno'), false);
+    x = run([ops[0], op('2', '2025-01-05', 'sell', 1, 90, 'Uno'), ops[2]]); // aún queda algo comprado en el de antes: tampoco
+    eq(FIFO.gainBy(x.r, x.key).has('Uno'), false);
+  });
+
   t('Evolución: sin precios guardados usa los de tus operaciones y lo avisa', () => {
     const e = evo([as('N', { yahoo: '', price: 20 })], [buy('N', '2026-01-01', 1, 10)], {}, 20);
     eq(e.days[5].value, 15); eq(e.days[10].value, 20); eq(e.approx[0].days, 9);

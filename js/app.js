@@ -140,6 +140,9 @@
     const ops = FIFO.sortOps(S.data.ops.filter((o) => (o.assetId === id || o.toAssetId === id) && o.broker));
     return ops.length ? ops[ops.length - 1].broker : '';
   }
+  /** Bróker de una venta, un dividendo o una operación: el suyo, si las cuentas del activo se pueden separar por bróker. */
+  const brokerAt = (x) => { const b = S.opBroker && S.opBroker.get(x.opId || x.id); return b === undefined ? assetBroker(x.assetId) : b; };
+  const brokerKey = (id, x) => (x ? brokerAt(x) : assetBroker(id));
   /** Brókeres en el orden elegido en Ajustes. Sin orden guardado (o si es nuevo): primero el que más valor tiene
    *  en cartera y, a igualdad, el de la operación más reciente. */
   function brokerOrder() {
@@ -173,12 +176,12 @@
     return true;
   }
   /** Brókeres que cuentan en la ganancia general (se eligen en Ajustes). null = todos.
-   *  used: los que tienen o han tenido algo; off: los que no cuentan; ok(id): si cuenta ese activo. */
+   *  used: los que tienen o han tenido algo; off: los que no cuentan; ok(id, x): si cuenta ese activo o, con x, esa operación. */
   function brokerScope() {
     const used = usedBrokers(), out = S.data.settings.offBrokers || [], off = used.filter((b) => out.includes(b));
-    return off.length && off.length < used.length ? { off, ok: (id) => !off.includes(assetBroker(id)) } : null;
+    return off.length && off.length < used.length ? { off, ok: (id, x) => !off.includes(brokerKey(id, x)) } : null;
   }
-  const usedBrokers = () => { const has = new Set(S.result.positions.map((p) => assetBroker(p.assetId))); return [...brokerOrder(), ''].filter((b) => has.has(b)); };
+  const usedBrokers = () => { const has = new Set([...S.result.positions.map((p) => assetBroker(p.assetId)), ...S.result.sales.map(brokerAt), ...S.result.dividends.map(brokerAt)]); return [...brokerOrder(), ''].filter((b) => has.has(b)); };
   const brokerNames = (list) => list.map((b) => `<b>${esc(b || 'Sin bróker')}</b>`).join(', ').replace(/, (?=[^,]*$)/, ' y ');
   /** Aviso de que las cifras generales no lo cuentan todo. */
   function scopeNote() {
@@ -214,7 +217,8 @@
   }
   /** Un bróker en el que ya no hay ningún activo, solo operaciones de cuando se usaba. */
   const pastBroker = (b) => !S.data.assets.some((a) => assetBroker(a.id) === b) && S.data.ops.some((o) => o.broker === b);
-  /** Cambia el nombre de un bróker en sus activos y operaciones. Si antes se usaba otro, las operaciones anteriores al cambio quedan a nombre de aquel. */
+  /** Cambia el nombre de un bróker en sus activos y operaciones. Si antes se usaba otro, las operaciones anteriores al cambio
+   *  quedan a nombre de aquel, y también los activos con los que no se ha vuelto a operar desde entonces. */
   function renameBroker(b) {
     const d = modal(`<header class="modal-head"><h2>Cambiar ${esc(b)}</h2><button class="icon-btn" data-close>✕</button></header>
       <form id="renameBrokerForm" class="stack" novalidate>
@@ -229,10 +233,14 @@
     const ops = S.data.ops.filter((o) => o.broker === b), assets = S.data.assets.filter((a) => assetBroker(a.id) === b);
     const count = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many}`;
     const old = (o) => f.had.checked && !!f.since.value && o.date < f.since.value;
+    const lastOp = (a) => S.data.ops.reduce((m, o) => { const at = o.toAssetId === a.id ? o.dateIn || o.date : o.assetId === a.id ? o.date : ''; return at > m ? at : m; }, '');
+    const stayed = (a) => f.had.checked && !!f.since.value && !!lastOp(a) && lastOp(a) < f.since.value; // no se ha tocado desde el cambio
+    const tickers = (l) => l.map((a) => `<b>${esc(a.ticker)}</b>`).join(', ').replace(/, (?=[^,]*$)/, ' y ');
     const paint = () => {
       $('#hadBox', d).classList.toggle('hidden', !f.had.checked);
-      const n = ops.filter(old).length, now = esc(f.now.value.trim() || '…');
-      $('#renameInfo', d).innerHTML = `${count(assets.length, 'activo', 'activos')} y ${count(ops.length - n, 'operación', 'operaciones')} quedan en ${now}${f.had.checked ? `, y ${count(n, 'operación anterior', 'operaciones anteriores')} en ${esc(f.before.value.trim() || '…')}` : ''}. No cambian ni las cantidades ni las ganancias.`;
+      const n = ops.filter(old).length, now = esc(f.now.value.trim() || '…'), before = esc(f.before.value.trim() || '…'), left = assets.filter(stayed), here = assets.filter((a) => !stayed(a));
+      const line = (name, n2, l) => `<br>${name}: ${count(n2, 'operación', 'operaciones')}${l.length ? ` · ${l.length === 1 ? 'activo' : 'activos'} ${tickers(l)}` : ''}`;
+      $('#renameInfo', d).innerHTML = `Así queda:${line(now, ops.length - n, here)}${f.had.checked ? line(before, n, left) : ''}<br>No cambian ni las cantidades ni lo que has ganado en total.`;
     };
     form.addEventListener('input', paint); paint();
     f.now.focus(); f.now.select();
@@ -251,11 +259,13 @@
       const st = S.data.settings, past = ops.filter(old);
       const swap = (list) => list.filter((x) => x === b || x !== to).map((x) => (x === b ? to : x));
       const order = swap(brokerOrder());
-      for (const a of assets) a.broker = to;
+      const left = assets.filter(stayed), fresh = before && !S.data.assets.some((a) => assetBroker(a.id) === before);
+      for (const a of assets) a.broker = left.includes(a) ? before : to;
       for (const o of ops) o.broker = to;
       for (const o of past) o.broker = before;
-      st.brokerOrder = past.length && !order.includes(before) ? [...order, before] : order;
+      st.brokerOrder = before && !order.includes(before) ? order.flatMap((x) => (x === to ? [to, before] : [x])) : order;
       st.offBrokers = swap(st.offBrokers || []);
+      if (fresh && st.offBrokers.includes(to) && !st.offBrokers.includes(before)) st.offBrokers.push(before); // si no contaba, su parte antigua tampoco
       if (S.ui.broker === b) S.ui.broker = to;
       if (S.ui.folded.has(b)) S.ui.folded.add(to);
       closeModal(); commit(); toast('Bróker cambiado');
@@ -358,6 +368,7 @@
     for (const a of S.data.assets) if (!a.broker) { const b = assetBroker(a.id); if (b) a.broker = b; } // cada activo queda asociado a su bróker
     S.result = FIFO.compute(S.data, { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates, priceOf });
     S.tax = FIFO.taxReport(S.result, { untilYear: thisYear(), otherBase });
+    S.opBroker = FIFO.opBrokers(S.data, S.result, assetBroker);
   }
 
   /** Base liquidable general sin las cuentas de fondeo (el sueldo): la escrita para ese año o, si no, la del año más cercano. */
@@ -937,7 +948,9 @@
   /** Lo mismo, solo con los brókeres que cuentan en la ganancia general. */
   function countedTotals() {
     const sc = brokerScope();
-    return totals(sc ? S.result.positions.filter((p) => sc.ok(p.assetId)) : undefined);
+    if (!sc) return totals();
+    const paid = (o) => (['buy', 'sell', 'dividend', 'transfer'].includes(o.type) && sc.ok(o.assetId, o) ? (o.fee || 0) + (['buy', 'sell'].includes(o.type) ? o.tax || 0 : 0) : 0);
+    return { ...totals(S.result.positions.filter((p) => sc.ok(p.assetId))), fees: S.data.ops.reduce((s, o) => s + paid(o), 0) };
   }
 
   function emptyState_html(title, text, btn) {
@@ -947,10 +960,10 @@
   /* ---------------- Lo ganado por año (Resumen y Posiciones) ---------------- */
   const COUNTED = Symbol('los brókeres que cuentan en Resumen');
   /** Ventas cerradas y dividendos cobrados de un año ('' = todos), con el total y el detalle por activo.
-   *  broker: uno en concreto, COUNTED (los elegidos en Ajustes para Resumen) o nada (todos). */
+   *  broker: uno en concreto, COUNTED (los elegidos en Ajustes para Resumen), una función (venta) => si cuenta, o nada (todos). */
   function gains(year, broker) {
     const sc = broker === COUNTED ? brokerScope() : null, one = broker === COUNTED ? '' : broker;
-    const ok = (x) => (!year || x.year === +year) && (sc ? sc.ok(x.assetId) : !one || assetBroker(x.assetId) === one);
+    const ok = (x) => (!year || x.year === +year) && (sc ? sc.ok(x.assetId, x) : typeof one === 'function' ? one(x) : !one || brokerAt(x) === one);
     const g = { total: 0, won: 0, lost: 0, div: 0, tax: 0, cost: 0, sold: 0, sales: 0, wins: 0, wonCost: 0, lostCost: 0, assets: new Map() };
     const row = (x) => {
       if (!g.assets.has(x.assetId)) g.assets.set(x.assetId, { id: x.assetId, total: 0, div: 0, cost: 0, sold: 0, sales: 0, years: {}, sold1: {} });
@@ -1100,7 +1113,7 @@
     const word = (v, a, b) => (v < -0.005 ? b : a);
     let more = '<p class="hint">Pulsa «Todo» para ver cuánto viene de ventas, de lo que aún tienes y de cada bróker.</p>';
     if (!p[2]) {
-      const sc = brokerScope(), g = FIFO.gainParts(S.result, sc ? sc.ok : undefined), rest = r.gain - g.total, by = FIFO.gainBy(S.result, assetBroker);
+      const sc = brokerScope(), g = FIFO.gainParts(S.result, sc ? sc.ok : undefined), rest = r.gain - g.total, by = FIFO.gainBy(S.result, brokerKey);
       const used = usedBrokers().filter((b) => !sc || !sc.off.includes(b)), some = (v) => Math.abs(v) >= 0.005;
       more = `<h4>De qué está hecho</h4>
         ${some(g.sales) ? row('Ventas ya hechas', g.sales, { color: 1 }) : ''}${some(g.div) ? row('Dividendos', g.div, { color: 1 }) : ''}
@@ -1361,7 +1374,7 @@
   function scopeCard() {
     const used = usedBrokers();
     if (used.length < 2) return '';
-    const sc = brokerScope(), by = FIFO.gainBy(S.result, assetBroker), on = used.filter((b) => !sc || !sc.off.includes(b));
+    const sc = brokerScope(), by = FIFO.gainBy(S.result, brokerKey), on = used.filter((b) => !sc || !sc.off.includes(b));
     const sum = on.reduce((t, b) => t + (by.get(b) || 0), 0), val = (v) => `<b class="${cls(v)}">${M(v, { signed: 1 })}</b>`;
     return `<div class="card" id="scopeCard"><div class="card-head"><h3>Ganancia general: qué brókeres cuentan</h3></div>
       <p>Desmarca los que no quieras sumar en las cifras de Resumen. No se borra nada: las demás pestañas y los pesos los siguen contando.</p>
@@ -1425,12 +1438,13 @@
     let list = S.result.positions.slice();
     if (!S.ui.showClosed) list = list.filter((p) => p.open);
     const brokerOf = new Map(S.result.positions.map((p) => [p.assetId, assetBroker(p.assetId)])), used = new Set(brokerOf.values());
-    const order = brokerOrder(), brokers = order.filter((b) => used.has(b));
+    const order = brokerOrder(), sold = new Set(usedBrokers()), brokers = order.filter((b) => used.has(b) || sold.has(b));
     const rank = (p) => { const i = order.indexOf(brokerOf.get(p.assetId)); return i < 0 ? order.length : i; };
     if (S.ui.broker && !brokers.includes(S.ui.broker)) S.ui.broker = '';
-    if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker);
+    const all = gains(''), mine = S.ui.broker ? gains('', S.ui.broker) : all; // con un bróker elegido, solo lo ganado en él
+    if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker || (!p.open && mine.assets.has(p.assetId)));
     list.sort((a, b) => (b.open - a.open) || (a.open ? 0 : rank(a) - rank(b)) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
-    const total = t.value || 1, anyDiv = list.some((p) => p.divNet), all = gains(''), byAsset = (id) => { const r = all.assets.get(id); return r ? r.total - r.div : 0; }, soldCost = (id) => { const r = all.assets.get(id); return r ? r.cost : 0; };
+    const total = t.value || 1, anyDiv = list.some((p) => p.divNet), byAsset = (id) => { const r = mine.assets.get(id); return r ? r.total - r.div : 0; }, soldCost = (id) => { const r = mine.assets.get(id); return r ? r.cost : 0; };
     const rows = list.map((p) => {
       const a = p.asset;
       const w = p.open ? ((p.value ?? p.cost) / total) : 0;
@@ -2152,11 +2166,17 @@
       const h = held(p);
       return `<div class="meta"><span class="muted" ${y ? `title="${HELD_TIP}"` : ''}>${y ? `Latente, compras de ${y}` : 'Latente'}</span>${h.n ? `<span class="${cls(h.unreal)} nowrap">${M(h.unreal, { signed: 1 })} ${rate(h.unreal, h.cost, 'span')}</span>` : '<span class="faint">nada de ese año</span>'}</div>`;
     };
+    /** Si se ha vendido en más de un bróker, cuánto salió de cada uno. */
+    const wonSplit = (a) => {
+      const by = new Map();
+      for (const x of [...S.result.sales, ...S.result.dividends]) if (x.assetId === a.id && (!y || x.year === +y)) by.set(brokerAt(x), (by.get(brokerAt(x)) || 0) + (x.real ?? x.net));
+      return by.size < 2 ? '' : [...by].map(([b, v]) => `<span class="price-note">${esc(b || 'Sin bróker')} <span class="${cls(v)}">${M(v, { signed: 1 })}</span></span>`).join('');
+    };
     const wonRow = (a) => {
       if (!years.length || !pos.has(a.id)) return '';
       const g = won.assets.get(a.id);
       const what = g ? [g.sales ? `${g.sales} ${g.sales === 1 ? 'venta' : 'ventas'}` : '', g.div ? 'dividendos' : ''].filter(Boolean).join(' y ') : '';
-      return `<div class="meta won"><span class="muted">${wonLabel(g ? g.total : 0)}</span><span class="price-cell">${g ? `<b>${wonText(g.total, g.total - g.div, g.cost)}</b><span class="price-note">${what}</span>` : '<span class="faint">sin ventas</span>'}</span></div>`;
+      return `<div class="meta won"><span class="muted">${wonLabel(g ? g.total : 0)}</span><span class="price-cell">${g ? `<b>${wonText(g.total, g.total - g.div, g.cost)}</b><span class="price-note">${what}</span>${wonSplit(a)}` : '<span class="faint">sin ventas</span>'}</span></div>`;
     };
     const card = (a) => {
       const p = pos.get(a.id); const st = state(a);
@@ -2180,7 +2200,7 @@
     const group = ([b, l]) => {
       const n = l.filter((a) => state(a) === 'open').length;
       const h = l.map((a) => held(pos.get(a.id))).reduce((s, x) => ({ n: s.n + x.n, value: s.value + x.value, unreal: s.unreal + x.unreal, cost: s.cost + x.cost }), { n: 0, value: 0, unreal: 0, cost: 0 });
-      const g = l.map((a) => won.assets.get(a.id)).filter(Boolean).reduce((s, r) => ({ n: s.n + 1, total: s.total + r.total, sold: s.sold + r.total - r.div, cost: s.cost + r.cost }), { n: 0, total: 0, sold: 0, cost: 0 });
+      const w = gains(y, (x) => brokerAt(x) === b && (seg === 'all' || l.some((a) => a.id === x.assetId))), g = { n: w.assets.size, total: w.total, sold: w.total - w.div, cost: w.cost };
       return `<details class="broker-group" data-group="${esc(b)}" ${S.ui.folded.has(b) ? '' : 'open'}>
         <summary><span class="bg-name">${esc(b || 'Sin bróker')}</span><span class="faint small">${l.length} ${l.length === 1 ? 'activo' : 'activos'}${n ? ` · ${n} en cartera` : ''}</span><span class="grow"></span>
           ${g.n ? `<span class="bg-won small"><span class="muted">${wonLabel(g.total)}</span> ${wonText(g.total, g.sold, g.cost)}</span>` : ''}

@@ -38,14 +38,14 @@
   /**
    * Serie diaria desde la primera operación hasta hoy.
    * o = {assets, ops, hist, today, value: lo que vale hoy, priceNow: (activo) => precio de hoy en €}
-   * only = (id de activo) => si cuenta (sin él, todos). Lo que se traspasa a un activo que no cuenta es dinero sacado, y al revés, puesto.
+   * only = (id de activo, operación) => si cuenta (sin él, todos); sin operación, si cuenta lo que se tiene del activo. Lo que se traspasa a un activo que no cuenta es dinero sacado, y al revés, puesto.
    * Devuelve {days: [{date, value, flow, world}], approx: [{ticker, days}]}; flow = euros puestos (+) o sacados (−) ese día.
    */
   function build(o) {
-    const counts = (id) => !o.only || o.only(id);
-    const ops = o.ops.filter((x) => x.date <= o.today && (counts(x.assetId) || (x.type === 'transfer' && counts(x.toAssetId)))).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.seq || 0) - (b.seq || 0)));
+    const counts = (id, op) => !o.only || o.only(id, op);
+    const ops = o.ops.filter((x) => x.date <= o.today && (counts(x.assetId, x) || (x.type === 'transfer' && counts(x.toAssetId)))).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.seq || 0) - (b.seq || 0)));
     if (!ops.length) return { days: [], approx: [] };
-    const st = new Map(o.assets.map((a) => [a.id, { asset: a, off: !counts(a.id), qty: 0, splits: ops.filter((x) => x.type === 'split' && x.assetId === a.id && x.ratio > 0), known: [], guess: 0 }]));
+    const st = new Map(o.assets.map((a) => [a.id, { asset: a, off: !counts(a.id), qty: 0, splits: o.ops.filter((x) => x.date <= o.today && x.type === 'split' && x.assetId === a.id && x.ratio > 0), known: [], guess: 0 }]));
     // Cantidades y precios en unidades de hoy: lo anterior a un split se multiplica por él
     const later = (s, op, date) => s.splits.reduce((k, x) => (x.date > date || (x.date === date && (x.seq || 0) > (op.seq || 0)) ? k * x.ratio : k), 1);
     const events = [];
@@ -91,7 +91,7 @@
           if (!s.off && from.off) flow += num(op.amount) || enter * k * s.price;
           moving.delete(op.id); continue;
         }
-        if (s.off) continue;
+        if (s.off && op.type === 'transfer') continue;
         const q = num(op.qty) * k;
         if (op.type === 'buy') { s.qty += q - num(op.feeQty) * k; flow += eur(num(op.qty) * num(op.price), op.fx) + costs; }
         else if (op.type === 'sell') {
