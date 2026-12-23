@@ -445,6 +445,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 @media print { body::before { display: none; } .card, .kpi:not(.hero) { background: #fff; } }
 
 /* Activos agrupados por bróker */
+.broker-row { flex-wrap: wrap; gap: 6px 10px; }
 .broker-group { margin-bottom: 18px; }
 .broker-group > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 12px 4px; margin-bottom: 12px; border-bottom: 1px solid var(--border-strong); color: var(--text); list-style: none; }
 .broker-group > summary::-webkit-details-marker { display: none; }

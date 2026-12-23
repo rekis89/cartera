@@ -212,6 +212,55 @@
       closeModal(); commit(); toast('Bróker borrado');
     });
   }
+  /** Un bróker en el que ya no hay ningún activo, solo operaciones de cuando se usaba. */
+  const pastBroker = (b) => !S.data.assets.some((a) => assetBroker(a.id) === b) && S.data.ops.some((o) => o.broker === b);
+  /** Cambia el nombre de un bróker en sus activos y operaciones. Si antes se usaba otro, las operaciones anteriores al cambio quedan a nombre de aquel. */
+  function renameBroker(b) {
+    const d = modal(`<header class="modal-head"><h2>Cambiar ${esc(b)}</h2><button class="icon-btn" data-close>✕</button></header>
+      <form id="renameBrokerForm" class="stack" novalidate>
+        <label class="field"><span>Nombre de ahora</span><input name="now" autocomplete="off" maxlength="40" value="${esc(b)}"></label>
+        <label class="check"><input type="checkbox" name="had"> Antes usaba otra plataforma y me cambié</label>
+        <div class="grid2 hidden" id="hadBox">
+          <label class="field"><span>Nombre de la de antes</span><input name="before" autocomplete="off" maxlength="40"></label>
+          <label class="field"><span>Primer día en la de ahora</span><input name="since" type="date" max="${today()}"></label></div>
+        <p class="hint" id="renameInfo" aria-live="polite"></p>
+        <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></footer></form>`);
+    const form = $('#renameBrokerForm', d), f = form.elements;
+    const ops = S.data.ops.filter((o) => o.broker === b), assets = S.data.assets.filter((a) => assetBroker(a.id) === b);
+    const count = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many}`;
+    const old = (o) => f.had.checked && !!f.since.value && o.date < f.since.value;
+    const paint = () => {
+      $('#hadBox', d).classList.toggle('hidden', !f.had.checked);
+      const n = ops.filter(old).length, now = esc(f.now.value.trim() || '…');
+      $('#renameInfo', d).innerHTML = `${count(assets.length, 'activo', 'activos')} y ${count(ops.length - n, 'operación', 'operaciones')} quedan en ${now}${f.had.checked ? `, y ${count(n, 'operación anterior', 'operaciones anteriores')} en ${esc(f.before.value.trim() || '…')}` : ''}. No cambian ni las cantidades ni las ganancias.`;
+    };
+    form.addEventListener('input', paint); paint();
+    f.now.focus(); f.now.select();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = f.now.value.trim(), taken = (x) => x !== b && (S.data.assets.some((a) => assetBroker(a.id) === x) || S.data.ops.some((o) => o.broker === x));
+      if (!name) return toast('Escribe el nombre de ahora.', true);
+      const same = sameBroker(name), to = same && same !== b ? same : name; // si ya estaba en la lista sin nada dentro, se aprovecha
+      if (taken(to)) return toast(`${to} ya tiene activos u operaciones. Para juntarlos usa «Borrar» en ${b} y pásalos a ${to}.`, true);
+      let before = '';
+      if (f.had.checked) {
+        before = f.before.value.trim(); before = (before && sameBroker(before)) || before;
+        if (!before || !f.since.value) return toast('Escribe la plataforma de antes y el primer día en la de ahora.', true);
+        if (before.toLowerCase() === to.toLowerCase()) return toast('La plataforma de antes y la de ahora no pueden llamarse igual.', true);
+      }
+      const st = S.data.settings, past = ops.filter(old);
+      const swap = (list) => list.filter((x) => x === b || x !== to).map((x) => (x === b ? to : x));
+      const order = swap(brokerOrder());
+      for (const a of assets) a.broker = to;
+      for (const o of ops) o.broker = to;
+      for (const o of past) o.broker = before;
+      st.brokerOrder = past.length && !order.includes(before) ? [...order, before] : order;
+      st.offBrokers = swap(st.offBrokers || []);
+      if (S.ui.broker === b) S.ui.broker = to;
+      if (S.ui.folded.has(b)) S.ui.folded.add(to);
+      closeModal(); commit(); toast('Bróker cambiado');
+    });
+  }
   function askBroker() {
     const d = modal(`<header class="modal-head"><h2>Nuevo bróker</h2><button class="icon-btn" data-close>✕</button></header>
       <form id="brokerForm" class="stack"><label class="field"><span>Nombre</span><input name="name" autocomplete="off" required maxlength="40"></label>
@@ -2127,7 +2176,7 @@
       </div>`;
     };
     // Un bloque plegable por bróker, en el orden de Ajustes; al final, los activos que aún no tienen
-    const groups = [...brokerOrder(), ''].map((b) => [b, list.filter((a) => assetBroker(a.id) === b)]).filter(([b, l]) => l.length || (b && seg === 'all'));
+    const groups = [...brokerOrder(), ''].map((b) => [b, list.filter((a) => assetBroker(a.id) === b)]).filter(([b, l]) => l.length || (b && seg === 'all' && !pastBroker(b)));
     const group = ([b, l]) => {
       const n = l.filter((a) => state(a) === 'open').length;
       const h = l.map((a) => held(pos.get(a.id))).reduce((s, x) => ({ n: s.n + x.n, value: s.value + x.value, unreal: s.unreal + x.unreal, cost: s.cost + x.cost }), { n: 0, value: 0, unreal: 0, cost: 0 });
@@ -2464,7 +2513,8 @@
 
       <div class="card"><div class="card-head"><h3>Brókeres</h3></div>
         <p>En este orden salen en Activos, en Posiciones y al apuntar una operación.</p>
-        ${brokerOrder().map((b, i, all) => `<div class="kv"><b>${esc(b)}</b><span class="row gap-s">
+        ${brokerOrder().map((b, i, all) => `<div class="kv broker-row"><span><b>${esc(b)}</b>${pastBroker(b) ? ' <span class="faint small">solo operaciones antiguas</span>' : ''}</span><span class="row gap-s">
+          <button class="btn ghost sm" data-rename="${esc(b)}" aria-label="Cambiar ${esc(b)}">Cambiar</button>
           <button class="btn ghost sm" data-drop="${esc(b)}" aria-label="Borrar ${esc(b)}">Borrar</button>
           <button class="btn ghost sm" data-move="${i}" data-by="-1" aria-label="Subir ${esc(b)}" ${i ? '' : 'disabled'}>↑</button>
           <button class="btn ghost sm" data-move="${i}" data-by="1" aria-label="Bajar ${esc(b)}" ${i < all.length - 1 ? '' : 'disabled'}>↓</button></span></div>`).join('')}
@@ -2492,6 +2542,7 @@
   afterRender.ajustes = () => {
     bindTargets(); bindScope();
     $('#newBroker').addEventListener('click', askBroker);
+    $$('[data-rename]').forEach((b) => b.addEventListener('click', () => renameBroker(b.dataset.rename)));
     $$('[data-drop]').forEach((b) => b.addEventListener('click', () => dropBroker(b.dataset.drop)));
     $$('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
       const list = brokerOrder(), i = +btn.dataset.move, j = i + +btn.dataset.by;
