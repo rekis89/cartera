@@ -47,5 +47,25 @@
     return out;
   }
 
-  root.Plan = { share, contribute, rebalance };
+  /** La misma fecha n meses después; si ese mes es más corto, su último día. */
+  function plusMonths(iso, n) {
+    const [y, m, d] = iso.split('-').map(Number), last = new Date(Date.UTC(y, m + n, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
+  }
+  /**
+   * Meta: tener `goal` € invertidos el día `date`, con una aportación igual cada mes. `done`: este mes ya se ha aportado.
+   * Devuelve {missing, months, days, count, monthly, last}: lo que falta, el tiempo que queda, cuántas aportaciones caben,
+   * de cuánto es cada una (null si no cabe ninguna) y el mes de la última, que es el del día antes de la fecha.
+   */
+  function toGoal({ invested, goal, today, date, done }) {
+    const index = (iso) => +iso.slice(0, 4) * 12 + +iso.slice(5, 7), day = (iso) => Date.parse(iso + 'T00:00:00Z') / 864e5;
+    let months = index(date) - index(today);
+    if (plusMonths(today, months) > date) months--;
+    const days = Math.round(day(date) - day(plusMonths(today, months)));
+    const last = new Date((day(date) - 1) * 864e5).toISOString().slice(0, 7);
+    const count = Math.max(0, index(last) - index(today) + (done ? 0 : 1)), missing = Math.max(0, Math.round((goal - invested) * 100) / 100);
+    return { missing, months, days, count, monthly: count ? Math.ceil(missing * 100 / count - 1e-6) / 100 : null, last };
+  }
+
+  root.Plan = { share, contribute, rebalance, toGoal };
 })(window);

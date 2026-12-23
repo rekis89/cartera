@@ -354,6 +354,17 @@
     const y = Evolution.period([{ date: '2024-01-01', value: 100, flow: 100, world: 1 }, { date: '2025-12-31', value: 121, flow: 0, world: 1 }]); if (!y.yearly) throw new Error('anual'); eq(y.rate, 0.1); eq(y.worldRate, 0);
   });
 
+  t('Meta: tiempo que queda, aportaciones que caben y cuánto cada mes', () => {
+    const go = (today, date, done, goal = 13000, invested = 1000) => Plan.toGoal({ invested, goal, today, date, done });
+    const is = (r, months, days, count, monthly, last) => { eq(r.months, months); eq(r.days, days); eq(r.count, count); if (monthly === null ? r.monthly !== null : Math.abs(r.monthly - monthly) > 1e-9) throw new Error('cuota ' + r.monthly); if (r.last !== last) throw new Error(r.last); };
+    is(go('2026-12-23', '2027-12-31'), 12, 8, 13, 923.08, '2027-12'); is(go('2026-12-23', '2027-12-31', true), 12, 8, 12, 1000, '2027-12');
+    is(go('2026-12-23', '2028-01-01'), 12, 9, 13, 923.08, '2027-12'); // el día 1 ya no da tiempo a la de ese mes
+    is(go('2026-12-23', '2026-12-31'), 0, 8, 1, 12000, '2026-12'); is(go('2026-12-23', '2027-01-01', true), 0, 9, 0, null, '2026-12');
+    is(go('2027-01-31', '2027-02-28'), 1, 0, 2, 6000, '2027-02'); is(go('2027-01-31', '2027-03-01'), 1, 1, 2, 6000, '2027-02'); is(go('2028-02-29', '2029-02-28'), 12, 0, 13, 923.08, '2029-02');
+    eq(go('2026-12-23', '2027-12-31', false, 1000, 1000).missing, 0); eq(go('2026-12-23', '2027-12-31', false, 500, 1000).missing, 0);
+    for (const n of [1, 7, 12, 37]) { const r = go('2026-01-15', '2040-01-01', false, 9999.99 * n, 123.45); if (r.monthly * r.count < r.missing - 1e-6 || (r.monthly - 0.01) * r.count >= r.missing) throw new Error('redondeo'); }
+  });
+
   t('Aportaciones: el dinero nuevo va a lo que falta, suma lo que metes y no vende nada', () => {
     const want = { fija: 0, variable: 90, oro: 5, cripto: 5 }, sum = (o) => Object.values(o).reduce((s, v) => s + v, 0);
     let r = Plan.contribute({ fija: 0, variable: 960, oro: 40, cripto: 0 }, want, 100); // total 1100: tocan 990, 55 y 55

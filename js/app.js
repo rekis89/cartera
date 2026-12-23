@@ -1229,7 +1229,7 @@
     bindGains(); bindScopeNote();
     if (!S.data.ops.length) return;
     const sc = brokerScope();
-    bindEvo(); bindPlan(totals());
+    bindEvo(); bindPlan(totals()); bindGoal(totals());
     const tt = $('#toTargets'); if (tt) tt.addEventListener('click', () => { S.ui.toTargets = true; });
     Charts.area($('#chInvested'), sc ? S.result.investedOf(sc.ok) : S.result.invested, { label: 'Capital invertido' });
     const years = Object.values(S.tax).filter((r) => r.salesCount > 0).map((r) => ({ label: String(r.year), value: r.netGains, r, cost: S.result.sales.reduce((t, s) => t + (s.year === r.year ? s.cost : 0), 0) }));
@@ -1291,7 +1291,71 @@
         <h4>Calculadora de aportaciones</h4>
         <label class="plan-ask"><span>Este mes meto</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="500" value="${toInput(S.data.settings.monthly)}"><span>€</span></label>
         <div id="planOut" aria-live="polite"></div>
-      </form></div>`;
+      </form>
+      ${goalHtml()}</div>`;
+  }
+
+  /** Meta de inversión mes a mes (DCA): cuánto quieres tener invertido y para cuándo. Se guarda en settings.goal. */
+  function goalHtml() {
+    const g = S.data.settings.goal || {};
+    return `<form class="plan" id="goalForm" novalidate>
+        <h4>Tu meta mes a mes (DCA)</h4>
+        <div class="goal-ask"><label class="field"><span>Quiero tener invertidos (€)</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="20.000" value="${toInput(g.amount)}"></label>
+          <label class="field"><span>Para el día</span><input name="date" type="date" min="${today()}" value="${esc(g.date || '')}"></label></div>
+        <label class="check"><input type="checkbox" name="done" ${g.done === today().slice(0, 7) ? 'checked' : ''}> Este mes ya he aportado</label>
+        <div id="goalOut" aria-live="polite"></div>
+      </form>`;
+  }
+  function goalOutHtml(t, amount, date, done) {
+    const r = Plan.toGoal({ invested: t.cost, goal: amount, today: today(), date, done }), pct = Math.min(100, t.cost / amount * 100);
+    const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
+    const left = [r.months ? n(r.months, 'mes', 'meses') : '', r.days ? n(r.days, 'día', 'días') : ''].filter(Boolean).join(' y ');
+    const last = new Date(r.last + '-15T12:00:00Z').toLocaleDateString('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const bar = `<div class="goal-bar" role="img" aria-label="Llevas el ${p1(pct)} de tu meta"><i style="width:${pct.toFixed(2)}%"></i></div>
+      <div class="small muted">Tienes invertidos ${M(t.cost)}, el <b>${p1(Math.floor(pct * 10) / 10)}</b> de tu meta. Hoy valen ${M(t.value)}.</div>`;
+    if (!r.missing) return `${bar}<p class="goal-say"><b class="pos">Ya has llegado a tu meta.</b> Si quieres seguir, pon una cantidad mayor.</p>`;
+    const cells = `<div class="goal-nums"><div><span class="small muted">Te quedan</span><b>${left}</b></div>
+        <div><span class="small muted">Te falta por invertir</span><b>${M(r.missing)}</b></div>
+        <div><span class="small muted">Aporta cada mes</span><b class="goal-main">${r.count ? M(r.monthly) : '—'}</b></div></div>`;
+    const say = !r.count ? 'Este mes ya has aportado y no cabe otra aportación mensual antes de esa fecha. Elige una más tarde o mete lo que falta de una vez.'
+      : r.count === 1 ? `Es una sola aportación, ${done ? `en ${last}` : 'la de este mes'}.`
+      : `Son <b>${r.count}</b> aportaciones, una al mes: la primera, ${done ? 'el mes que viene' : 'este mes'}, y la última, en ${last}.`;
+    return `${bar}${cells}<p class="goal-say">${say}</p>
+      ${r.count ? `<div class="btns"><button type="button" class="btn ghost sm" id="goalUse" data-v="${r.monthly}">Repartir ${M(r.monthly)} entre mis grupos</button></div>` : ''}
+      <p class="hint">Cuenta el dinero que pones, no lo que pueda subir o bajar. Al apuntar una compra o una venta, la cuenta se rehace sola.</p>`;
+  }
+  function bindGoal(t) {
+    const f = $('#goalForm');
+    if (!f) return;
+    const e = f.elements, read = () => {
+      const text = e.amount.value.trim(), v = text ? pnEur(text) : null;
+      return { text, amount: v > 0 && v < 1e9 ? Math.round(v * 100) / 100 : null, date: /^2\d{3}-\d\d-\d\d$/.test(e.date.value) ? e.date.value : '' };
+    };
+    const paint = () => {
+      const { text, amount, date } = read(), late = date && date <= today();
+      e.amount.classList.toggle('bad', !!text && !amount); e.date.classList.toggle('bad', !!late);
+      $('#goalOut').innerHTML = amount && date && !late ? goalOutHtml(t, amount, date, e.done.checked)
+        : `<p class="hint">${text && !amount ? 'Escribe una cantidad mayor que cero, por ejemplo 20.000.' : late ? 'Elige una fecha a partir de mañana.' : 'Escribe la cantidad y la fecha, y verás cuántos meses te quedan y cuánto aportar cada mes.'}</p>`;
+      const use = $('#goalUse');
+      if (use) use.addEventListener('click', () => { // pasa la cantidad a la calculadora de arriba
+        const p = $('#planForm');
+        p.amount.value = toInput(+use.dataset.v); p.amount.onchange();
+        p.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      });
+    };
+    f.addEventListener('input', paint); paint();
+    f.addEventListener('submit', (ev) => { ev.preventDefault(); document.activeElement.blur(); });
+    f.addEventListener('change', () => { // se recuerda, cifrado con lo demás
+      const { text, amount, date } = read(), old = S.data.settings.goal, g = {};
+      paint();
+      if (text && !amount) return;
+      if (amount) g.amount = amount;
+      if (date) g.date = date;
+      if (e.done.checked) g.done = today().slice(0, 7);
+      if (JSON.stringify(g) === JSON.stringify(old || {})) return;
+      if (Object.keys(g).length) S.data.settings.goal = g; else delete S.data.settings.goal;
+      scheduleSave();
+    });
   }
 
   /** Cómo repartir una aportación entre los grupos y, dentro de cada uno, entre lo que ya tienes. */

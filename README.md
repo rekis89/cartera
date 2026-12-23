@@ -121,6 +121,8 @@ En Ajustes puedes añadir hasta cuatro grupos propios (`settings.groups`). El pe
 
 Debajo, la **calculadora de aportaciones** reparte el dinero que vayas a meter entre los grupos que se quedarían cortos, en proporción a lo que le falta a cada uno, sin vender nada. Recuerda la última cantidad (`settings.monthly`). Es solo la cuenta: no incluye comisiones ni compras mínimas.
 
+**Tu meta mes a mes (DCA)**: escribes cuánto quieres tener invertido y para qué día, y dice el tiempo que queda y cuánto aportar cada mes (`settings.goal`, `Plan.toGoal`). Parte del capital invertido de hoy (el coste de lo que tienes), sin suponer ninguna rentabilidad. Cuenta una aportación por mes natural, desde este mes (o el siguiente, si marcas que ya has aportado) hasta el mes del día anterior a la fecha.
+
 ## Cambiar el nombre de un bróker
 
 En Ajustes → Brókeres, «Cambiar» pone otro nombre en sus activos y operaciones. Si te cambiaste de plataforma, escribe la de antes y el primer día en la nueva: las operaciones anteriores quedan con la de antes, igual que los activos con los que no hayas vuelto a operar desde entonces.
