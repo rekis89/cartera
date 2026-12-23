@@ -161,6 +161,8 @@ input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 .seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 2px; flex-wrap: wrap; }
 .seg button { border: none; background: transparent; padding: 7px 14px; border-radius: 8px; cursor: pointer; color: var(--muted); font-weight: 600; }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.seg select, .toolbar .seg select { flex: none; width: auto; min-width: 0; padding: 7px 8px; border: none; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; }
+.seg select:focus-visible { outline: 2px solid var(--accent); } .seg select.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.2); } .seg select option { background: var(--surface); color: var(--text); } @media (max-width: 640px) { .seg:has(select) button { padding: 7px; font-size: 13px; } .seg:has(select) select { padding: 7px 2px; font-size: 13px; } }
 
 /* ---------- Layout app ---------- */
 .app { display: flex; min-height: 100%; }

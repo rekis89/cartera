@@ -990,6 +990,20 @@
     const done = [...S.result.sales, ...S.result.dividends, ...S.result.props].map((x) => x.year);
     return done.length ? [...new Set([thisYear(), ...done])].sort((a, b) => b - a) : [];
   };
+  const YEARS_SHOWN = 3; // los más recientes, con botón; los demás van en un desplegable
+  /** Selector de año: «Todo», los últimos años y, si hay más, un desplegable con los anteriores. `years`, del más nuevo al más viejo. */
+  function yearSeg(id, years, y, all, label) {
+    const old = years.slice(YEARS_SHOWN), cur = String(y), inOld = old.some((k) => String(k) === cur);
+    const btn = (k, text) => `<button type="button" data-y="${k}" class="${String(k) === cur ? 'on' : ''}" aria-pressed="${String(k) === cur}">${text}</button>`;
+    return `<div class="seg" id="${id}" role="group" aria-label="${label || 'Año'}">${btn(all[0], all[1])}${years.slice(0, YEARS_SHOWN).map((k) => btn(k, k)).join('')}${old.length
+      ? `<select class="${inOld ? 'on' : ''}" aria-label="Años anteriores"><option value="" disabled hidden ${inOld ? '' : 'selected'}>Anteriores</option>${old.map((k) => `<option value="${k}" ${String(k) === cur ? 'selected' : ''}>${k}</option>`).join('')}</select>` : ''}</div>`;
+  }
+  function bindYears(id, pick) {
+    const go = (v, sel) => { pick(v); const el = $(`#${id} ${sel}`); if (el) el.focus({ preventScroll: true }); };
+    $$(`#${id} button`).forEach((b) => b.addEventListener('click', () => go(b.dataset.y, `[data-y="${b.dataset.y}"]`)));
+    const more = $(`#${id} select`);
+    if (more) more.addEventListener('change', () => go(more.value, 'select'));
+  }
   /** Año elegido ('' = todos). Es el mismo en todas las tarjetas; al abrir la app, el actual. */
   function gainYear(years) {
     if (S.ui.gainYear === null || (S.ui.gainYear && !years.includes(+S.ui.gainYear))) S.ui.gainYear = String(thisYear());
@@ -1050,7 +1064,7 @@
     const real = g.total - g.div;
     return `<div class="card gains">
       <div class="card-head"><h3>${g.total < -0.005 ? 'Perdido' : 'Ganado'} ${y ? 'en ' + y : 'en total'}${broker && broker !== COUNTED ? ' · ' + esc(broker) : ''}<span class="sub">Ventas ya hechas y dividendos, con las comisiones descontadas. Lo que aún tienes no cuenta aquí.${sc ? ` Sin ${brokerNames(sc.off)}.` : ''}</span></h3>
-        <div class="seg" id="gainYears" role="group" aria-label="Año">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Todo'}</button>`).join('')}</div></div>
+        ${yearSeg('gainYears', years, y, ['', 'Todo'])}</div>
       <div class="gains-row">
         <div><div class="gains-total ${cls(g.total)}">${M(g.total, { signed: 1 })}</div>${g.cost ? `<div class="gains-rate"><b class="${cls(real)}">${pct(real / g.cost)}</b> <span class="muted small">${g.sales > 1 ? 'de media en cada venta' : 'en la única venta'}${g.div ? ', sin dividendos' : ''}</span></div>` : ''}</div>
         <dl class="gains-parts">
@@ -1083,7 +1097,7 @@
   function bindGains() {
     const pm = $('#propsMore');
     if (pm) pm.addEventListener('click', () => { S.ui.opsTab = 'props'; });
-    $$('#gainYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
+    bindYears('gainYears', (v) => { S.ui.gainYear = v; render(); });
     $$('.gains [data-sort]').forEach((b) => b.addEventListener('click', () => { // la primera vez: A-Z o de más a menos; luego, al revés
       const key = b.dataset.sort, left = b.closest('.table-wrap').scrollLeft, was = b.closest('th').getAttribute('aria-sort');
       S.ui.gainSort = { key, up: was === 'none' ? key === 'asset' : was === 'descending' };
@@ -1932,14 +1946,14 @@
       <div class="kpi"><div class="lbl">Cuotas y gastos</div><div class="val">${M(p.fees)}</div><div class="delta muted">${p.wh ? `y ${M(p.wh)} retenidos` : `${list.filter((x) => x.kind === 'fee').length} gastos`}</div></div>
     </div>
     <div class="card">
-      <div class="toolbar"><div class="seg" id="propYears">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}">${k || 'Todo'}</button>`).join('')}</div><span class="grow"></span>${buttons}</div>
+      <div class="toolbar">${yearSeg('propYears', years, y, ['', 'Todo'])}<span class="grow"></span>${buttons}</div>
       ${list.length ? `<div class="table-wrap"><table class="gains-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Empresa</th><th class="num">Importe</th><th class="num">Retención</th><th>Hacienda</th><th class="hide-m">Notas</th></tr></thead>
         <tbody>${list.map((x) => { const v = x.kind === 'fee' ? -x.amount : x.amount; return `<tr class="click" data-prop="${x.id}"><td>${fd(x.date)}</td><td><span class="pill ${x.kind === 'fee' ? 'sell' : 'dividend'}">${PROP_LABEL[x.kind]}</span></td><td><b>${esc(x.firm || '—')}</b></td>
           <td class="num ${cls(v)}">${M(v, { signed: 1 })}</td><td class="num">${x.wh ? M(x.wh) : '—'}</td><td class="small muted">${x.kind === 'pay' ? 'Ingreso' : x.ded ? (x.kind === 'fee' ? 'Se resta' : 'Ingreso') : 'No cuenta'}</td><td class="hide-m small muted">${esc(x.notes || '')}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="empty">Nada apuntado en ${y}.</div>`}
     </div>`;
   }
   function bindProps() {
-    $$('#propYears button').forEach((b) => b.addEventListener('click', () => { S.ui.propYear = b.dataset.y; render(); }));
+    bindYears('propYears', (v) => { S.ui.propYear = v; render(); });
     $$('[data-prop-new]').forEach((b) => b.addEventListener('click', () => openProp(null, b.dataset.propNew)));
     $$('[data-prop]').forEach((tr) => tr.addEventListener('click', () => openProp(S.data.props.find((x) => x.id === tr.dataset.prop))));
   }
@@ -2062,7 +2076,7 @@
   /* ===================== VISTA: FISCALIDAD ===================== */
   const TAX_GROUP = (t) => (t === 'Cripto' ? 'Monedas virtuales' : t === 'Fondo' ? 'Fondos de inversión' : t === 'ETC' ? 'ETC (oro y materias primas)' : 'Acciones y ETF');
   const taxToolbar = (years, y) => `<div class="toolbar">
-      <div class="seg" id="yearSeg">${['all', ...years].map((k) => `<button data-year="${k}" class="${k === y ? 'on' : ''}" aria-pressed="${k === y}">${k === 'all' ? 'Todo' : k}</button>`).join('')}</div>
+      ${yearSeg('yearSeg', years, y, ['all', 'Todo'])}
       <span class="grow"></span>
       ${y === 'all' ? '' : `<button class="btn primary sm" id="taxDoc">Informe para la Renta ${y}</button>`}
       <button class="btn ghost sm" id="taxCsv">Exportar CSV ${y === 'all' ? 'de todo' : y}</button>
@@ -2376,7 +2390,7 @@
     </div>`;
   }
   afterRender.fiscal = () => {
-    $$('#yearSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.taxYear = b.dataset.year === 'all' ? 'all' : +b.dataset.year; render(); }));
+    bindYears('yearSeg', (v) => { S.ui.taxYear = v === 'all' ? 'all' : +v; render(); });
     $$('[data-year-row]').forEach((tr) => tr.addEventListener('click', () => { S.ui.taxYear = +tr.dataset.yearRow; render(); window.scrollTo(0, 0); }));
     const ob = $('#otherBase');
     if (ob) ob.addEventListener('change', () => {
@@ -2487,7 +2501,7 @@
       <button class="btn primary sm" data-act="new-asset"><i class="ic ic-plus"></i>Nuevo activo</button>
     </div>
     ${years.length ? `<div class="toolbar asset-years"><span class="muted small">Ver los datos de</span>
-      <div class="seg" id="assetYears" role="group" aria-label="Año de los datos">${['', ...years].map((k) => `<button data-y="${k}" class="${String(k) === y ? 'on' : ''}" aria-pressed="${String(k) === y}">${k || 'Total'}</button>`).join('')}</div></div>` : ''}
+      ${yearSeg('assetYears', years, y, ['', 'Total'], 'Año de los datos')}</div>` : ''}
     ${curs.length ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Tipos de cambio actuales<span class="sub">Para valorar tus posiciones en divisa · ${S.data.settings.fxDate ? 'BCE ' + fd(S.data.settings.fxDate) : 'introdúcelos o descárgalos'}</span></h3>
       <button class="btn ghost sm" id="fxUpdate"><i class="ic ic-sync"></i>Actualizar BCE</button></div>
       <div class="row gap" style="flex-wrap:wrap">${curs.map((c) => `<label class="field" style="width:150px"><span>${c} por 1 €</span><input data-fx="${c}" value="${toInput(fx[c])}" inputmode="decimal"></label>`).join('')}</div></div>` : ''}
@@ -2495,7 +2509,7 @@
   }
   afterRender.activos = () => {
     $$('#assetSeg button').forEach((b) => b.addEventListener('click', () => { S.ui.assetSeg = b.dataset.seg; render(); }));
-    $$('#assetYears button').forEach((b) => b.addEventListener('click', () => { S.ui.gainYear = b.dataset.y; render(); }));
+    bindYears('assetYears', (v) => { S.ui.gainYear = v; render(); });
     const all = $$('.broker-group'), fold = $('#foldAll');
     const label = () => { if (fold) fold.textContent = all.every((d) => !d.open) ? 'Desplegar todo' : 'Plegar todo'; };
     all.forEach((d) => d.addEventListener('toggle', () => { d.open ? S.ui.folded.delete(d.dataset.group) : S.ui.folded.add(d.dataset.group); label(); }));
