@@ -445,7 +445,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 
 /* Fila de total en Posiciones */
 .pos-table tfoot th { border-top: 2px solid var(--border-strong); font-weight: 700; vertical-align: top; }
-.pos-table tfoot .tk-sub { font-weight: 400; }
+.pos-table tfoot .tk-sub { font-weight: 400; } @media (max-width: 760px) { .pos-table tbody .tk-sub { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 
 /* Tarjetas algo translúcidas, para que asome el degradado del fondo */
 .card, .kpi:not(.hero), .lock-card { background: var(--glass); }

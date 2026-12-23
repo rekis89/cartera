@@ -1591,14 +1591,14 @@
       const w = p.open ? ((p.value ?? p.cost) / total) : 0;
       return `<tr class="click ${p.open ? '' : 'closed'}" data-asset="${a.id}">
         <td><div class="tk">${badge(a)}<div><div class="tk-name">${esc(a.ticker)}</div><div class="tk-sub">${esc(a.name || [a.type, assetBroker(a.id)].filter(Boolean).join(' · '))}</div></div></div></td>
-        <td class="num">${p.open ? qf(p.qty) : '<span class="pill">Cerrada</span>'}</td>
+        <td class="num">${p.open && priceOf(a).auto ? `<b class="auto-price">${cur(priceOf(a).price, a.currency)}</b>${priceNote(a)}` : p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(priceOf(a).price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>${priceNote(a)}` : '<span class="pill">Cerrada</span>'}</td>
         <td class="num">${p.open ? M(p.avgCost) : '—'}</td>
-        <td class="num">${p.open ? M(p.cost) : '—'}</td>
-        <td class="num">${p.open && priceOf(a).auto ? `<b class="auto-price">${cur(priceOf(a).price, a.currency)}</b>${priceNote(a)}` : p.open ? `<input class="inline-num" data-price="${a.id}" value="${toInput(priceOf(a).price)}" placeholder="precio" inputmode="decimal" title="Precio actual en ${esc(a.currency)}"> <span class="faint small">${esc(a.currency)}</span>${priceNote(a)}` : ''}</td>
         <td class="num">${zeroCell(p)}</td>
+        <td class="num">${p.open ? qf(p.qty) : '—'}</td>
+        <td class="num">${p.open ? M(p.cost) : '—'}</td>
         <td class="num">${p.open ? (p.value !== null ? M(p.value) : '<span class="faint">—</span>') : '—'}</td>
-        <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : ''}</td>
+        <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m ${cls(byAsset(a.id))}">${byAsset(a.id) ? M(byAsset(a.id), { signed: 1 }) + rate(byAsset(a.id), soldCost(a.id)) : '—'}</td>
         ${anyDiv ? `<td class="num hide-m">${p.divNet ? M(p.divNet) : '—'}</td>` : ''}
       </tr>`;
@@ -1606,9 +1606,9 @@
     // Fila de total: suma lo que se ve en la tabla (con el bróker elegido y, si se muestran, las cerradas)
     const sum = totals(list), won = list.reduce((s, p) => s + byAsset(p.assetId), 0), n = sum.open.length;
     const foot = `<tfoot><tr><th>Total<div class="tk-sub">${n} ${n === 1 ? 'abierta' : 'abiertas'}${sum.missing ? ` · ${sum.missing} sin precio, a su coste` : ''}</div></th>
-        <th></th><th></th><th class="num">${M(sum.cost)}</th><th></th><th></th><th class="num">${M(sum.value)}</th>
-        <th class="num ${cls(sum.unreal)}">${M(sum.unreal, { signed: 1 })}<div class="small">${pct(sum.unrealPct)}</div></th>
+        <th></th><th></th><th></th><th></th><th class="num">${M(sum.cost)}</th><th class="num">${M(sum.value)}</th>
         <th class="num hide-m">${(sum.value / total * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %</th>
+        <th class="num ${cls(sum.unreal)}">${M(sum.unreal, { signed: 1 })}<div class="small">${pct(sum.unrealPct)}</div></th>
         <th class="num hide-m ${cls(won)}">${won ? M(won, { signed: 1 }) + rate(won, list.reduce((s, p) => s + soldCost(p.assetId), 0)) : '—'}</th>
         ${anyDiv ? `<th class="num hide-m">${M(list.reduce((s, p) => s + (p.divNet || 0), 0))}</th>` : ''}</tr></tfoot>`;
     return `
@@ -1626,7 +1626,7 @@
         <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance o de la gestora del fondo y se actualizan solos; pulsa ↻ para pedirlos ahora.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
       </div>
       ${list.length ? `<div class="table-wrap"><table class="gains-table pos-table">
-        <thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Coste medio</th><th class="num">Invertido</th><th class="num">Precio actual</th><th class="num" title="Precio de venta con el que ganas 0 €, con todas las comisiones">Vender a 0 €</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Peso</th><th class="num hide-m">Realizado</th>${anyDiv ? '<th class="num hide-m">Dividendos</th>' : ''}</tr></thead>
+        <thead><tr><th>Activo</th><th class="num">Precio actual</th><th class="num" title="Lo que te ha costado cada unidad de media, con las comisiones de compra">Precio medio</th><th class="num" title="Precio de venta con el que ganas 0 €, con todas las comisiones">Vender a 0 €</th><th class="num">Cantidad</th><th class="num">Invertido</th><th class="num">Valor</th><th class="num hide-m">Peso</th><th class="num">Latente</th><th class="num hide-m">Realizado</th>${anyDiv ? '<th class="num hide-m">Dividendos</th>' : ''}</tr></thead>
         <tbody>${rows}</tbody>${foot}</table></div>` : '<div class="empty">No hay posiciones abiertas.</div>'}
     </div>
     ${gainsCard(true, S.ui.broker)}`;
