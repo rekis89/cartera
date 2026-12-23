@@ -1580,11 +1580,10 @@
     if (!S.ui.showClosed) list = list.filter((p) => p.open);
     const brokerOf = new Map(S.result.positions.map((p) => [p.assetId, assetBroker(p.assetId)])), used = new Set(brokerOf.values());
     const order = brokerOrder(), sold = new Set(usedBrokers()), brokers = order.filter((b) => used.has(b) || sold.has(b));
-    const rank = (p) => { const i = order.indexOf(brokerOf.get(p.assetId)); return i < 0 ? order.length : i; };
     if (S.ui.broker && !brokers.includes(S.ui.broker)) S.ui.broker = '';
     const all = gains(''), mine = S.ui.broker ? gains('', S.ui.broker) : all; // con un bróker elegido, solo lo ganado en él
     if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker || (!p.open && mine.assets.has(p.assetId)));
-    list.sort((a, b) => (b.open - a.open) || (a.open ? 0 : rank(a) - rank(b)) || ((b.value ?? b.cost) - (a.value ?? a.cost)));
+    list.sort((a, b) => (b.open - a.open) || a.asset.ticker.localeCompare(b.asset.ticker)); // alfabético, con las cerradas al final
     const total = t.value || 1, anyDiv = list.some((p) => p.divNet), byAsset = (id) => { const r = mine.assets.get(id); return r ? r.total - r.div : 0; }, soldCost = (id) => { const r = mine.assets.get(id); return r ? r.cost : 0; };
     const rows = list.map((p) => {
       const a = p.asset;
@@ -1718,7 +1717,7 @@
   /* ---------------- Simulador de venta ---------------- */
   /** Qué pasaría si vendes: dinero, Renta, regla de los dos meses y de qué compras sale. No guarda nada. */
   function openSim(assetId) {
-    const list = S.result.positions.filter((p) => p.open).sort((a, b) => (b.value ?? b.cost) - (a.value ?? a.cost));
+    const list = S.result.positions.filter((p) => p.open).sort((a, b) => a.asset.ticker.localeCompare(b.asset.ticker));
     if (!list.length) return toast('No tienes nada que vender.', true);
     const pos = (id) => list.find((p) => p.assetId === id), start = pos(assetId) || list[0];
     const d = modal(`<header class="modal-head"><div class="grow"><h2>Simular una venta</h2><div class="tk-sub">Es solo una prueba: no se guarda nada.</div></div><button class="icon-btn" data-close>✕</button></header>
