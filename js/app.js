@@ -1241,14 +1241,15 @@
   };
 
   /* ---------------- Pesos: lo que tienes y lo que quieres tener ---------------- */
-  const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Oro y similares'], ['cripto', 'Cripto']];
+  const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Metales preciosos'], ['cripto', 'Cripto']];
   const START_TARGETS = { fija: 0, variable: 90, oro: 5, cripto: 5 };
   const targets = () => ({ ...START_TARGETS, ...(S.data.settings.targets || {}) });
   /** Grupo de un activo por su tipo y su nombre (se puede cambiar en Ajustes). */
   function autoGroup(a) {
     const text = Money.norm(`${a.ticker || ''} ${a.name || ''} ${a.sector || ''}`);
     if (a.type === 'Cripto') return 'cripto';
-    if (a.type === 'ETC') return 'oro'; // oro, plata, petróleo… y otras materias primas
+    // Un ETC es de oro, plata, platino o paladio salvo que el nombre diga otra materia prima
+    if (a.type === 'ETC') return /petrol|\boil\b|\bcrude\b|crudo|brent|\bwti\b|\bgas\b|gasoil|energia|energy|cobre|copper|alumin|niquel|nickel|\bzinc\b|industrial|uranio|uranium|carbon|trigo|wheat|maiz|\bcorn\b|soja|soybean|cafe\b|coffee|cacao|cocoa|azucar|sugar|algodon|cotton|agric|ganado|livestock|materias primas|commodit/.test(text) ? 'variable' : 'oro';
     if (['Fondo', 'ETF', 'Otro'].includes(a.type) && /monetari|money market|renta fija|fixed income|\bbonos?\b|\bbonds?\b|deuda|treasur|tesoro|letras|remunerad|deposito/.test(text)) return 'fija';
     return 'variable';
   }

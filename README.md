@@ -115,7 +115,7 @@ Cada apunte es una foto de cuánto dinero tienes en cada banco en una fecha. «A
 
 ## Pesos deseados
 
-En Resumen, «Lo que tienes y lo que quieres» compara el reparto de tus inversiones (renta fija, renta variable, oro y similares, y cripto) con los pesos que pongas en Ajustes. Cada activo va a un grupo por su tipo y su nombre (todos los ETC, sean de oro, plata o petróleo, van a «Oro y similares»); puedes cambiarlo en su ficha («Editar activo») o en Ajustes. Los euros que sobran o faltan se calculan con el valor total de hoy, sin contar el dinero de Money.
+En Resumen, «Lo que tienes y lo que quieres» compara el reparto de tus inversiones (renta fija, renta variable, metales preciosos y cripto) con los pesos que pongas en Ajustes. Cada activo va a un grupo por su tipo y su nombre (los ETC van a «Metales preciosos», salvo que el nombre diga otra materia prima, como petróleo, gas o cobre, que van a renta variable); puedes cambiarlo en su ficha («Editar activo») o en Ajustes. Los euros que sobran o faltan se calculan con el valor total de hoy, sin contar el dinero de Money.
 
 Debajo, la **calculadora de aportaciones** reparte el dinero que vayas a meter entre los grupos que se quedarían cortos, en proporción a lo que le falta a cada uno, sin vender nada. Recuerda la última cantidad (`settings.monthly`). Es solo la cuenta: no incluye comisiones ni compras mínimas.
 
