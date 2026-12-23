@@ -354,6 +354,19 @@
     const y = Evolution.period([{ date: '2024-01-01', value: 100, flow: 100, world: 1 }, { date: '2025-12-31', value: 121, flow: 0, world: 1 }]); if (!y.yearly) throw new Error('anual'); eq(y.rate, 0.1); eq(y.worldRate, 0);
   });
 
+  t('Simular una venta: da lo mismo que apuntarla y no toca nada', () => {
+    const st = { assets: [as('A', { price: 20 }), as('C', { type: 'Cripto' })], ops: [buy('A', '2025-01-01', 10, 10, { fee: 1 }), buy('A', '2026-01-01', 10, 15, { fee: 1 }), buy('C', '2025-02-01', 1, 100), sell('C', '2025-03-01', 1, 70)] };
+    st.ops.forEach((o, i) => { o.seq = i; });
+    const copy = JSON.stringify(st), op = (date, qty, price) => ({ id: 'z', seq: 99, type: 'sell', assetId: 'A', date, qty, price, fee: 1, tax: 0 });
+    let r = FIFO.trySale(st, op('2026-06-01', 15, 20)); // cobra 299; costó 101 + 151/2 = 176,5; quedan 30 de pérdidas de 2025
+    eq(r.sale.proceeds, 299); eq(r.sale.real, 122.5); eq(r.before, 0); eq(r.after, 92.5 * 0.19); eq(r.diff, 92.5 * 0.19); eq(r.saved, -30); eq(r.sale.matches.length, 2);
+    r = FIFO.trySale(st, op('2026-02-01', 10, 5)); // pierde 52, pero compró hace un mes y se lo queda: nada que restar todavía
+    eq(r.sale.real, -52); eq(r.sale.deferred, 52); eq(r.saved, 0); eq(r.diff, 0);
+    r = FIFO.trySale(st, op('2026-06-01', 10, 5)); eq(r.sale.computable, -52); eq(r.saved, 52); eq(r.diff, 0);
+    st.ops.push(sell('C', '2026-01-15', 0.0001, 1)); if (FIFO.trySale(st, op('2026-06-01', 10, 20)).sale.assetId !== 'A') throw new Error('otra venta'); st.ops.pop();
+    if (JSON.stringify(st) !== copy) throw new Error('ha cambiado los datos');
+  });
+
   t('Meta: tiempo que queda, aportaciones que caben y cuánto cada mes', () => {
     const go = (today, date, done, goal = 13000, invested = 1000) => Plan.toGoal({ invested, goal, today, date, done });
     const is = (r, months, days, count, monthly, last) => { eq(r.months, months); eq(r.days, days); eq(r.count, count); if (monthly === null ? r.monthly !== null : Math.abs(r.monthly - monthly) > 1e-9) throw new Error('cuota ' + r.monthly); if (r.last !== last) throw new Error(r.last); };

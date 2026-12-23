@@ -524,6 +524,21 @@
   }
 
   /**
+   * Qué pasaría con una venta que aún no se ha hecho, con el mismo cálculo que las de verdad. No cambia `state`.
+   * Devuelve {sale, year, before, after, diff, saved}: el resultado de la Renta de ese año sin la venta y con ella (solo la parte
+   * del ahorro), lo que cambian los impuestos contando también el año siguiente, y cuánto cambian las pérdidas guardadas.
+   */
+  function trySale(state, op, opts) {
+    const year = +op.date.slice(0, 4), until = { untilYear: year + 1 };
+    const res = compute({ ...state, ops: [...(state.ops || []), op] }, opts), sale = res.sales.find((x) => x.opId === op.id);
+    if (!sale) return null;
+    const a = taxReport(compute(state, opts), until), b = taxReport(res, until);
+    const saved = (r) => (r ? r.pending.reduce((t, c) => t + c.amount, 0) : 0), due = (r) => (r ? r.result : 0);
+    const diff = Object.keys(b).reduce((t, y) => t + due(b[y]) - due(a[y]), 0);
+    return { sale, year, before: due(a[year]), after: due(b[year]), diff, saved: saved(b[year]) - saved(a[year]) };
+  }
+
+  /**
    * Precio (en la divisa del activo) al que vender TODA la posición para ganar exactamente 0 €.
    * El coste ya incluye las comisiones de compra; `fee` es la de venta: {flat: euros fijos, pct: tanto por uno del importe}.
    */
@@ -549,7 +564,7 @@
     return g;
   }
 
-  const api = { compute, gainBy, gainParts, opBrokers, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
+  const api = { compute, gainBy, gainParts, opBrokers, trySale, breakEven, washApplies, taxReport, taxBoxes, propReport, generalTax, progressiveTax, brackets, addMonths, sortOps, toEur };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FIFO = api;
 })(typeof window !== 'undefined' ? window : globalThis);

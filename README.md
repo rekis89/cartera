@@ -10,7 +10,7 @@ Es una web estática: sin servidor, sin base de datos, sin cuotas. Tus datos se 
 - **Fiscalidad por año**: ganancias/pérdidas computables, dividendos, retenciones, compensación del 25 %, pérdidas pendientes de años anteriores (4 años), cuota estimada con los tramos de cada año (hasta el 30 % desde 2025) y exportación CSV para la Renta.
 - **Regla de los dos meses**: si vendes con pérdidas y recompras el mismo valor en ±2 meses, la pérdida se difiere y se suma al coste de las acciones recompradas.
 - **Divisas**: cada operación guarda su tipo de cambio; el botón **BCE** trae el tipo oficial de esa fecha (gratis, sin clave).
-- **Simulador**: «¿Cuánto pagaría si vendo?» antes de vender.
+- **Simulador de venta** (Posiciones → «Simular una venta», o en la ficha de cada activo): cuánto cobrarías y ganarías, cómo cambia la Renta, las pérdidas guardadas que gastas o sumas, la regla de los dos meses, de qué compras sale (FIFO) y qué pasaría esperando al año siguiente. No guarda nada (`FIFO.trySale`).
 - **Splits / contrasplits**, comisiones e impuestos (Tasa Tobin, FTT…) que suman al coste o restan de la venta.
 - **Lista de seguimiento** con precio objetivo y notas para valores que aún no tienes.
 - **Importar CSV** desde tu Excel (entiende cabeceras en español, coma decimal y fechas dd/mm/aaaa). Si falta el tipo de cambio, lo rellena con el del BCE.

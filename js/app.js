@@ -1621,6 +1621,7 @@
       <div class="toolbar">
         ${brokers.length > 1 ? `<div class="seg" id="brokerSeg"><button data-b="" class="${S.ui.broker ? '' : 'on'}">Todos</button>${brokers.map((b) => `<button data-b="${esc(b)}" class="${S.ui.broker === b ? 'on' : ''}">${esc(b)}</button>`).join('')}</div>` : ''}
         <label class="check"><input type="checkbox" id="showClosed" ${S.ui.showClosed ? 'checked' : ''}> Mostrar cerradas</label>
+        ${t.open.length ? '<button class="btn ghost sm" data-act="simulate">Simular una venta</button>' : ''}
         <span class="grow"></span>
         <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance o de la gestora del fondo y se actualizan solos; pulsa ↻ para pedirlos ahora.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
       </div>
@@ -1712,6 +1713,99 @@
       $('#wonBox', dlg).innerHTML = wonHtml(+pick.value);
       $$('[data-sold]', dlg).forEach((tr) => tr.classList.toggle('hidden', !!pick.value && tr.dataset.sold !== pick.value));
     });
+  }
+
+  /* ---------------- Simulador de venta ---------------- */
+  /** Qué pasaría si vendes: dinero, Renta, regla de los dos meses y de qué compras sale. No guarda nada. */
+  function openSim(assetId) {
+    const list = S.result.positions.filter((p) => p.open).sort((a, b) => (b.value ?? b.cost) - (a.value ?? a.cost));
+    if (!list.length) return toast('No tienes nada que vender.', true);
+    const pos = (id) => list.find((p) => p.assetId === id), start = pos(assetId) || list[0];
+    const d = modal(`<header class="modal-head"><div class="grow"><h2>Simular una venta</h2><div class="tk-sub">Es solo una prueba: no se guarda nada.</div></div><button class="icon-btn" data-close>✕</button></header>
+      <form id="simForm" class="stack" novalidate>
+        <div class="sim-grid">
+          <label class="field"><span>Qué vendes</span><select name="asset">${list.map((p) => `<option value="${esc(p.assetId)}" ${p === start ? 'selected' : ''}>${esc(p.asset.ticker)}${p.asset.name ? ` · ${esc(p.asset.name)}` : ''}</option>`).join('')}</select></label>
+          <label class="field"><span>Qué día</span><input type="date" name="date"></label>
+          <div class="field"><label for="simQty">Cuánto vendes</label><input id="simQty" name="qty" inputmode="decimal" autocomplete="off">
+            <div class="seg sim-part" role="group" aria-label="Parte que vendes">${[[25, '25 %'], [50, 'La mitad'], [100, 'Todo']].map(([v, l]) => `<button type="button" data-part="${v}">${l}</button>`).join('')}</div></div>
+          <label class="field"><span>A qué precio <span id="simCur"></span></span><input name="price" inputmode="decimal" autocomplete="off"><small class="faint" id="simNow"></small></label>
+          <label class="field"><span>Comisión (€)</span><input name="fee" inputmode="decimal" autocomplete="off"><small class="faint" id="simFee"></small></label>
+        </div></form>
+      <div id="simOut" aria-live="polite"></div>`, { wide: true });
+    const f = $('#simForm', d), e = f.elements, whole = (p) => +p.qty.toFixed(8);
+    let feeSet = false;
+    const fxOf = (a) => (a.currency === 'EUR' ? 1 : S.data.settings.fxRates[a.currency]);
+    const paint = () => {
+      const p = pos(e.asset.value), a = p.asset, out = $('#simOut', d), price = pn(e.price.value), typed = pn(e.qty.value), fx = fxOf(a);
+      const qty = typed !== null && Math.abs(typed - p.qty) <= p.qty * 1e-6 ? p.qty : typed; // «Todo», sin restos de redondeo
+      if (!feeSet) {
+        const fee = sellFee(a), eur = FIFO.toEur((qty || 0) * (price || 0), fx);
+        e.fee.value = toInput(+(fee.pct !== undefined ? fee.pct * eur : fee.flat).toFixed(2));
+        $('#simFee', d).textContent = `${feeText(fee)}: ${fee.from}`;
+      }
+      $$('[data-part]', d).forEach((b) => b.classList.toggle('on', qty !== null && Math.abs(qty - p.qty * b.dataset.part / 100) <= p.qty * 1e-6));
+      const fee = e.fee.value.trim() === '' ? 0 : pn(e.fee.value);
+      const err = !(qty > 0) ? 'Escribe cuánto vendes.' : qty > p.qty ? `Solo tienes ${qf(p.qty)}.` : !(price > 0) ? 'Escribe el precio.' : !(fee >= 0) ? 'La comisión no es un número válido.'
+        : !(fx > 0) ? `Falta el tipo de cambio de ${a.currency}. Ve a Activos → «Actualizar BCE».` : !e.date.value ? 'Elige el día.' : e.date.value < e.date.min ? `Elige un día a partir del ${fd(e.date.min)}, tu última operación con ${a.ticker}.` : '';
+      if (err) { out.innerHTML = `<p class="hint">${esc(err)}</p>`; return; }
+      const op = { id: '__sim__', seq: Number.MAX_SAFE_INTEGER, type: 'sell', date: e.date.value, assetId: a.id, qty, price, fx, fee, tax: 0 };
+      const opts = { washRule: S.data.settings.washRule, fxRates: S.data.settings.fxRates };
+      const r = FIFO.trySale(S.data, op, opts);
+      out.innerHTML = r ? simHtml(p, op, r, r.year === thisYear() ? FIFO.trySale(S.data, { ...op, date: `${r.year + 1}-01-02` }, opts) : null) : '';
+    };
+    const fill = () => {
+      const p = pos(e.asset.value), a = p.asset, now = priceOf(a);
+      feeSet = false;
+      e.qty.value = toInput(whole(p)); e.price.value = toInput(now.price);
+      e.date.min = p.lastDate; e.date.value = p.lastDate > today() ? p.lastDate : today();
+      $('#simCur', d).textContent = `(${a.currency === 'EUR' ? '€' : a.currency})`;
+      $('#simNow', d).textContent = now.price ? `Último precio: ${cur(now.price, a.currency)}${now.date ? `, del ${fd(now.date)}` : ''}` : 'Sin precio guardado';
+      paint();
+    };
+    $$('[data-part]', d).forEach((b) => b.addEventListener('click', () => { const p = pos(e.asset.value); e.qty.value = toInput(+(p.qty * b.dataset.part / 100).toFixed(8)); paint(); }));
+    e.asset.addEventListener('change', fill);
+    f.addEventListener('input', (ev) => { if (ev.target === e.asset) return; if (ev.target === e.fee) { feeSet = true; $('#simFee', d).textContent = 'La has escrito tú'; } paint(); });
+    f.addEventListener('submit', (ev) => { ev.preventDefault(); document.activeElement.blur(); });
+    fill();
+  }
+  function simHtml(p, op, r, later) {
+    const s = r.sale, a = p.asset, y = r.year, paid = s.proceeds - s.real, cost = r.after - r.before, up = (v) => M(Math.abs(v)), left = p.qty - s.qty;
+    const box = (kind, html) => `<div class="alert ${kind}"><span class="ico">${kind === 'warn' ? '!' : 'i'}</span><div>${html}</div></div>`;
+    const due = (v) => (v > 0.005 ? `${M(v)} a pagar` : v < -0.005 ? `${M(-v)} a devolver` : 'nada');
+    const taxLine = cost > 0.005 ? `Tendrías que pagar ${up(cost)} más en la Renta de ${y}.`
+      : cost < -0.005 ? `La pérdida te ahorraría ${up(cost)} en la Renta de ${y}.`
+      : s.computable > 0.005 ? `No pagarías nada más en la Renta de ${y}: las pérdidas que llevas tapan esta ganancia.`
+      : s.computable < -0.005 ? `La Renta de ${y} no cambiaría, pero la pérdida te quedaría guardada.`
+      : `La Renta de ${y} no cambiaría.`;
+    const saved = r.saved < -0.005 ? ` Gastarías ${up(r.saved)} de tus pérdidas guardadas.` : r.saved > 0.005 ? ` Tendrías ${up(r.saved)} más de pérdidas guardadas para restar en los cuatro años siguientes.` : '';
+    const notes = [], inBroker = s.proceeds - p.cost * s.qty / p.qty;
+    if (s.deferred > 0.005) notes.push(box('warn', `<b>Regla de los dos meses:</b> compraste ${esc(a.ticker)} hace menos de dos meses y te lo quedas, así que ${M(s.deferred)} de esta pérdida no los podrías usar todavía. Contarían cuando vendas esas compras.`));
+    if (s.computable < -0.005 && S.data.settings.washRule && FIFO.washApplies(a)) notes.push(box('info', `Si vuelves a comprar ${esc(a.ticker)} hasta el ${fd(FIFO.addMonths(op.date, 2))}, esta pérdida quedaría aplazada y no la podrías usar en la Renta de ${y}.`));
+    if (Math.abs(s.computable - s.real) > 0.05 && !(s.deferred > 0.005)) notes.push(box('info', `Para Hacienda el resultado sería ${M(s.computable, { signed: 1 })}, porque cuenta ahora una pérdida anterior que quedó aplazada por recomprar en menos de dos meses.`));
+    if (a.type === 'Fondo') {
+      if (Math.abs(inBroker - s.real) > 0.05) notes.push(box('info', `Tu bróker te enseñará ${M(inBroker, { signed: 1 })}, porque usa el coste medio y empieza de cero en cada traspaso. Hacienda cuenta desde tus primeras compras.`));
+      if (s.gain > 0.005) notes.push(box('info', `Al vender un fondo con ganancias te suelen retener el 19 % (unos ${M(s.gain * 0.19)}). Es un adelanto: se descuenta en la Renta. Si lo pasas a otro fondo con un traspaso, no pagas ahora.`));
+    }
+    const wait = later ? `<h3 class="sim-h">¿Y si esperas a ${later.year}?</h3><div class="preview">
+        <div class="tax-line"><span>Impuestos si vendes en ${y}</span><b>${M(r.diff, { signed: 1 })}</b></div>
+        <div class="tax-line"><span>Impuestos si vendes en enero de ${later.year}, al mismo precio</span><b>${M(later.diff, { signed: 1 })}</b></div>
+        <div class="small faint" style="margin-top:6px">${Math.abs(r.diff - later.diff) < 0.01 ? 'Con lo que tienes apuntado hoy, los impuestos serían los mismos.' : `La diferencia es de ${up(r.diff - later.diff)}.`} El precio puede cambiar mientras tanto, y eso pesa más.</div></div>` : '';
+    return `<div class="kpis sim-kpis">
+        <div class="kpi"><div class="lbl">Cobrarías</div><div class="val">${M(s.proceeds)}</div><div class="delta muted">${op.fee ? 'con la comisión descontada' : 'sin comisión'}</div></div>
+        <div class="kpi"><div class="lbl">${s.real < -0.005 ? 'Perderías' : 'Ganarías'}</div><div class="val ${cls(s.real)}">${M(s.real, { signed: 1 })}</div><div class="delta">${rate(s.real, paid, 'b')}</div></div>
+        <div class="kpi"><div class="lbl">Cambio en la Renta de ${y}</div><div class="val">${M(cost, { signed: 1 })}</div><div class="delta muted">${cost > 0.005 ? 'pagas más' : cost < -0.005 ? 'pagas menos' : 'sin cambios'}</div></div>
+        <div class="kpi hero"><div class="lbl">Limpio, tras impuestos</div><div class="val ${cls(s.real - r.diff)}">${M(s.real - r.diff, { signed: 1 })}</div><div class="delta muted">${left > p.qty * 1e-6 ? `te quedarían ${qf(+left.toFixed(8))}` : 'cierras la posición'}</div></div>
+      </div>
+      <p class="tax-sum">${taxLine}${saved}</p>
+      <p class="hint">Por tus inversiones de ${y} ahora te saldría ${due(r.before)}; con esta venta, ${due(r.after)}.</p>
+      ${notes.join('')}
+      ${wait}
+      <details class="sim-lots" ${s.matches.length > 6 ? '' : 'open'}><summary>De qué compras sale (${s.matches.length})</summary>
+      <p class="hint">Hacienda considera que vendes primero lo que compraste primero.</p>
+      <div class="table-wrap"><table><thead><tr><th>Comprado el</th><th class="num">Cantidad</th><th class="num">Te costó</th><th class="num">Resultado</th></tr></thead><tbody>
+        ${s.matches.map((m) => { const g = s.proceeds * m.qty / s.qty - m.cost; return `<tr><td>${fd(m.buyDate)}${m.washAdj > 0.005 ? ` <span class="pill warn" title="Incluye ${esc(money(m.washAdj))} de una pérdida aplazada">2M</span>` : ''}</td><td class="num">${qf(+m.qty.toFixed(8))}</td><td class="num">${M(m.cost)}</td><td class="num ${cls(g)}">${M(g, { signed: 1 })}</td></tr>`; }).join('')}
+      </tbody></table></div></details>
+      <p class="disclaimer">Estimación con las mismas reglas que Fiscalidad y solo con lo que tienes apuntado. No es una recomendación de vender ni de esperar.</p>`;
   }
 
   /* ===================== VISTA: OPERACIONES ===================== */
@@ -2828,7 +2922,7 @@
   }
 
   /* ===================== FORMULARIO DE OPERACIÓN ===================== */
-  let opCtx = null; // {op, simulate}
+  let opCtx = null; // {op}
 
   function fillAssetSelect(sel, selected) {
     const assets = S.data.assets.slice().sort((a, b) => a.ticker.localeCompare(b.ticker));
@@ -2848,11 +2942,11 @@
       openAsset(null, (a) => openOp(null, { assetId: a.id, type: 'buy' }));
       return;
     }
-    opCtx = { op, simulate: !!preset.simulate, autoFee: !!preset.simulate };
+    opCtx = { op };
     const f = $('#opForm');
     f.reset();
     const o = op || { type: preset.type || 'buy', date: today(), assetId: preset.assetId || (S.ui.opsFilter.asset.length === 1 ? S.ui.opsFilter.asset[0] : '') };
-    $('#opTitle').textContent = preset.simulate ? 'Simular venta (no se guarda)' : op ? 'Editar operación' : 'Nueva operación';
+    $('#opTitle').textContent = op ? 'Editar operación' : 'Nueva operación';
     fillAssetSelect(f.assetId, o.assetId);
     f.date.value = o.date;
     f.qty.value = toInput(o.qty); f.price.value = toInput(o.price);
@@ -2868,12 +2962,7 @@
     f.notes.value = o.notes || '';
     const a = assetById(o.assetId);
     f.fx.value = toInput(op ? o.fx : (a && a.currency !== 'EUR' ? S.data.settings.fxRates[a.currency] : ''));
-    if (preset.simulate && a) {
-      const p = S.result.positions.find((x) => x.assetId === a.id);
-      f.qty.value = toInput(p ? +p.qty.toFixed(6) : ''); f.price.value = toInput(priceOf(a).price);
-    }
     $('#opDelete').classList.toggle('hidden', !op);
-    $('#opSave').classList.toggle('hidden', !!preset.simulate);
     setOpType(o.type);
     $('#opDialog').showModal();
     updateOpForm();
@@ -2959,11 +3048,6 @@
     if (!opCtx) return;
     const f = $('#opForm');
     $('#adjCost').classList.toggle('hidden', f.adir.value !== 'in');
-    const sim = opCtx.autoFee && assetById(f.assetId.value); // al simular, la comisión de venta se rellena sola
-    if (sim) {
-      const fee = sellFee(sim), eur = FIFO.toEur((pn(f.qty.value) || 0) * (pn(f.price.value) || 0), sim.currency === 'EUR' ? 1 : pn(f.fx.value) || 1);
-      f.fee.value = toInput(+(fee.pct !== undefined ? fee.pct * eur : fee.flat).toFixed(6));
-    }
     const { op, asset } = readOp();
     const c = asset ? asset.currency : 'EUR';
     $$('.cur', f).forEach((e) => (e.textContent = `(${c})`));
@@ -3028,7 +3112,6 @@
   function bindOpForm() {
     const f = $('#opForm');
     $$('#opType button').forEach((b) => b.addEventListener('click', () => setOpType(b.dataset.type)));
-    f.fee.addEventListener('input', () => { if (opCtx) opCtx.autoFee = false; });
     f.addEventListener('input', updateOpForm);
     f.broker.addEventListener('change', () => {
       if (opCtx) opCtx.brokerSet = true;
@@ -3287,7 +3370,7 @@
       if (act) {
         const a = act.dataset.act;
         if (a === 'add-op') { closeModal(); openOp(null, { assetId: act.dataset.asset, type: act.dataset.type }); }
-        if (a === 'simulate') { closeModal(); openOp(null, { assetId: act.dataset.asset, type: 'sell', simulate: true }); }
+        if (a === 'simulate') openSim(act.dataset.asset);
         if (a === 'import') { openImport(); }
         if (a === 'new-asset') openAsset(null);
         if (a === 'edit-asset') { closeModal(); openAsset(assetById(act.dataset.asset)); }
