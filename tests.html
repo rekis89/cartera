@@ -394,6 +394,19 @@
     const s = Plan.share(100, { a: 1, b: 1, c: 1 }); eq(sum(s), 100); eq(s.a, 34); eq(sum(Plan.share(100.01, { a: 1, b: 1, c: 1 })), 100.01); eq(sum(Plan.share(5, { a: 0 })), 0);
   });
 
+  t('Avisos para aportar: máximo de 12 meses, movimiento y peso', () => {
+    const day = (n) => new Date(Date.UTC(2026, 11, 24) - n * 864e5).toISOString().slice(0, 10), dias = [], calm = [], wild = [];
+    for (let n = 700; n >= 0; n--) { dias.push(day(n)); calm.push(n === 500 ? 300 : n === 200 ? 101 : 100 + (n % 2) * 0.5); wild.push(n % 7 === 3 ? null : 100 * (1 + (n % 2) * 0.06)); }
+    const p = Plan.pace(dias, calm.map((x, i) => (dias[i] === day(500) ? 100 : x)), '2026-12-24', 'Fondo');
+    eq(p.max, 101); if (p.date !== day(200) || p.kind !== 'calm') throw new Error(p.date + p.kind);
+    eq(Plan.pace(dias, calm, '2026-12-24', 'Fondo').max, 101, 'un máximo de hace más de un año no cuenta');
+    if (Plan.pace(dias, wild, '2026-12-24', 'Fondo').kind !== 'wild') throw new Error('debería moverse muchísimo');
+    if (Plan.pace(dias.slice(-20), calm.slice(-20), '2026-12-24', 'Cripto').kind !== 'wild' || Plan.pace([], [], '2026-12-24') !== null) throw new Error('poco historial');
+    const q = { max: 100, kind: 'calm' }, m = (price, type, kind) => Plan.dip(price, { ...q, kind: kind || 'calm' }, type).mult;
+    eq(m(100, 'Fondo'), 1); eq(m(90.1, 'Fondo'), 1); eq(m(90, 'Fondo'), 2); eq(m(85, 'Fondo'), 3); eq(m(80, 'Fondo'), 4); eq(m(120, 'Fondo'), 1);
+    eq(m(81, 'ETF', 'mid'), 1); eq(m(60, 'ETF', 'mid'), 4); eq(m(71, 'Cripto', 'wild'), 1); eq(m(20, 'Cripto', 'wild'), 2); eq(m(50, 'Acción', 'mid'), 2);
+    if (!Plan.tooHeavy(46, 0) || !Plan.tooHeavy(95, 90) || Plan.tooHeavy(94.9, 90) || !Plan.tooHeavy(6.3, 5) || Plan.tooHeavy(5.9, 5) || Plan.tooHeavy(0.5, 0)) throw new Error('peso');
+  });
   t('CSV: números en formato español e inglés', () => {
     eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
     eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);

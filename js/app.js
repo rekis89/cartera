@@ -623,7 +623,7 @@
     if (S.session !== session || !got || !got.vault.series || (S.hist && S.hist.generado === got.vault.generado)) return;
     S.hist = got.vault;
     session.encrypt(S.hist).then((v) => { if (S.session === session) Vault.Store.saveHist(v); });
-    if (S.view === 'resumen' && !$('dialog[open]') && !typing()) render();
+    if (['resumen', 'posiciones'].includes(S.view) && !$('dialog[open]') && !typing()) render();
   }
   /** Se queda con los precios recibidos (y los guarda cifrados). Devuelve si han cambiado. */
   function takeQuotes(got) {
@@ -1364,6 +1364,7 @@
         <label class="plan-ask"><span>Este mes meto</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="500" value="${toInput(S.data.settings.monthly)}"><span>€</span></label>
         <div id="planOut" aria-live="polite"></div>
       </form>
+      <section class="plan" id="signals"><h4>Avisos para aportar</h4><div id="sigOut"></div></section>
       ${goalHtml()}</div>`;
   }
 
@@ -1430,15 +1431,66 @@
     });
   }
 
+  /* ---------------- Avisos para aportar ---------------- */
+  /** Aviso de cada posición abierta: Map(assetId → {k: 'buy' | 'over' | '', mult, text, note, why}). Las reglas están en plan.js. */
+  function signals(t) {
+    const want = targets(), have = inGroups(t), total = Object.values(have).reduce((s, v) => s + v, 0) || 1, out = new Map();
+    for (const p of t.open) {
+      const a = p.asset, g = groupOf(a), now = have[g] / total * 100, name = esc(groupName(g));
+      const none = (note, why) => out.set(a.id, { k: '', mult: 0, note, why });
+      if (worth(p) < total * 0.001) { none('es un resto', 'Tienes muy poco de este activo: no se le da aviso.'); continue; }
+      if (Plan.tooHeavy(now, want[g])) {
+        out.set(a.id, { k: 'over', mult: 0, text: 'No aportes', note: `${name}: ${p1(now)}, quieres ${p1(want[g])}`,
+          why: `${groupName(g)} pesa más de lo que quieres. Lo más sencillo es aportar a lo demás hasta que vuelva a su sitio, sin vender.` });
+        continue;
+      }
+      if (g === 'fija') { out.set(a.id, { k: 'buy', mult: 1, text: 'Normal', note: 'renta fija', why: 'En renta fija no se esperan grandes caídas: se aporta lo normal.' }); continue; }
+      const serie = S.hist && S.hist.series[S.demo ? a.id : a.yahoo], pace = serie ? Plan.pace(S.hist.dias, serie, today(), a.type) : null;
+      const price = pace && p.value > 0 ? p.value / p.qty : 0;
+      if (!price || price / pace.last > 1.5 || price / pace.last < 0.6) { none('sin historial', 'Hace falta el historial de precios de este activo para saber cuánto ha caído.'); continue; } // o historial y precio no son de lo mismo
+      const d = Plan.dip(price, pace, a.type);
+      out.set(a.id, { k: 'buy', mult: d.mult, text: d.mult > 1 ? `Aporta x${d.mult}` : 'Normal', note: d.fall < 0.1 ? 'en máximos' : `-${p1(d.fall)} del máximo`,
+        why: `${d.fall < 0.1 ? 'Está en su máximo de 12 meses.' : `Está un ${p1(d.fall)} por debajo de su máximo de 12 meses (${money(pace.max)} el ${fd(pace.date)}).`} Para este activo, ${d.falls.map((x, i) => `x${i + 2} si cae un ${x} %`).join(', ')}.${d.single ? ' Al ser una sola empresa o cripto, no pasa de x2: puede no recuperarse.' : ''}` });
+    }
+    return out;
+  }
+  const signalPill = (s) => (s.text ? `<span class="pill sig sig-${s.k === 'over' ? 'over' : s.mult}">${s.text}</span>` : '<span class="faint">—</span>');
+  const signalCell = (s) => (s ? `<span title="${esc(s.why)}">${signalPill(s)}<span class="price-note">${s.note}</span></span>` : '—');
+  /** Lista de avisos bajo la calculadora. Con una cantidad escrita, lo normal es su reparto y al lado sale lo que tocaría con el aviso. */
+  function signalsHtml(t, amount) {
+    const sig = signals(t), parts = amount ? planParts(t, amount).parts : {}, total = t.open.reduce((s, p) => s + worth(p), 0) || 1;
+    const rows = t.open.filter((p) => worth(p) >= total * 0.001).map((p) => ({ p, s: sig.get(p.assetId), base: parts[p.assetId] || 0 }))
+      .sort((a, b) => b.s.mult - a.s.mult || a.p.asset.ticker.localeCompare(b.p.asset.ticker));
+    if (!rows.length) return '';
+    const extra = rows.reduce((s, x) => s + x.base * Math.max(0, x.s.mult - 1), 0);
+    const euros = (x) => (!amount || !x.base ? '' : x.s.mult > 1 ? `<span class="muted small">${M(x.base)} →</span> <b>${M(x.base * x.s.mult)}</b>` : `<b>${M(x.base)}</b>`);
+    return `<div class="sig-rows">${rows.map((x) => `<div class="sig-row"><b class="sig-tk" title="${esc(x.p.asset.name || '')}">${esc(x.p.asset.ticker)}</b>${signalPill(x.s)}<span class="small muted sig-note">${x.s.note}</span><span class="sig-eur">${euros(x)}</span></div>`).join('')}</div>
+      ${amount ? `<p class="sig-sum">${extra > 0.005 ? `Con los avisos, este mes serían <b>${M(amount + extra)}</b> en vez de ${M(amount)}. Si solo tienes ${M(amount)}, sigue el reparto de arriba.` : `Hoy ningún aviso cambia tu reparto de ${M(amount)}.`}</p>` : '<p class="hint">Escribe arriba cuánto metes este mes y verás los euros de cada aviso.</p>'}
+      <details class="sig-help"><summary>Cómo se calculan</summary>
+        <ul><li>Se mira cuánto ha caído cada activo desde su <b>máximo de los últimos 12 meses</b>. No se usa tu precio medio, porque depende de cuándo compraste tú y no de si ahora está barato.</li>
+        <li><b>Fondos y activos tranquilos:</b> x2 si cae un 10 %, x3 si cae un 15 % y x4 si cae un 20 %.</li>
+        <li><b>Los que se mueven más:</b> 20, 30 y 40 %. <b>Los que se mueven muchísimo:</b> 30, 45 y 60 %. Se decide solo, con su historial.</li>
+        <li><b>Una sola empresa o una cripto:</b> como mucho x2, porque puede no recuperarse.</li>
+        <li><b>No aportes:</b> su grupo pesa bastante más de lo que quieres (5 puntos, o una cuarta parte más de su peso).</li></ul>
+        <p class="hint">Son reglas fijas, no una recomendación: que algo haya caído no asegura que vaya a subir.</p></details>`;
+  }
+
+  /** Reparto de una aportación: por grupos (`r`) y por activo (`parts`: {assetId: €}), solo entre lo que ya tienes. */
+  function planParts(t, amount) {
+    const want = targets(), have = inGroups(t), total = Object.values(have).reduce((s, v) => s + v, 0), r = Plan.contribute(have, want, amount);
+    const mine = (k) => t.open.filter((p) => groupOf(p.asset) === k && worth(p) >= Math.max(have[k] * 0.01, total * 0.001)); // sin contar restos
+    const parts = {};
+    for (const [k] of groups()) if (r.add[k]) Object.assign(parts, Plan.share(r.add[k], Object.fromEntries(mine(k).map((p) => [p.assetId, worth(p)]))));
+    return { want, have, total, r, mine, parts };
+  }
   /** Cómo repartir una aportación entre los grupos y, dentro de cada uno, entre lo que ya tienes. */
   function planHtml(t, amount) {
-    const want = targets(), have = inGroups(t), total = Object.values(have).reduce((s, v) => s + v, 0), r = Plan.contribute(have, want, amount);
+    const { want, have, total, r, mine: ownOf, parts } = planParts(t, amount);
     const rows = groups().map(([k, l]) => [k, esc(l)]).map(([k, label]) => ({ k, label, add: r.add[k], now: total ? have[k] / total * 100 : 0 })).filter((x) => x.add > 0 || x.now >= 0.05 || want[x.k] > 0);
     const inside = (x) => {
       if (!x.add) return 'Ya tienes de sobra';
-      const mine = t.open.filter((p) => groupOf(p.asset) === x.k && worth(p) >= Math.max(have[x.k] * 0.01, total * 0.001)); // sin contar restos
+      const mine = ownOf(x.k);
       if (!mine.length) return 'Aquí eliges tú en qué';
-      const parts = Plan.share(x.add, Object.fromEntries(mine.map((p) => [p.assetId, worth(p)])));
       return mine.sort((a, b) => worth(b) - worth(a)).map((p) => `${esc(p.asset.ticker)}${mine.length > 1 ? ` ${M(parts[p.assetId])}` : ''}`).join(' · ');
     };
     const end = r.exact ? 'Con esto te quedas justo en los pesos que quieres.'
@@ -1457,6 +1509,9 @@
       const text = f.amount.value.trim(), v = text ? pnEur(text) : null, ok = v > 0 && v < 1e9;
       f.amount.classList.toggle('bad', !!text && !ok);
       $('#planOut').innerHTML = ok ? planHtml(t, Math.round(v * 100) / 100) : `<p class="hint">${text ? 'Escribe una cantidad mayor que cero, por ejemplo 500.' : 'Escribe cuánto vas a meter y verás cómo repartirlo para acercarte a tus pesos, sin vender nada.'}</p>`;
+      const help = $('#sigOut .sig-help'), open = !!help && help.open;
+      $('#sigOut').innerHTML = signalsHtml(t, ok ? Math.round(v * 100) / 100 : null);
+      if (open) $('#sigOut .sig-help').open = true;
       return ok ? Math.round(v * 100) / 100 : null;
     };
     f.oninput = paint; paint();
@@ -1660,6 +1715,7 @@
     const all = gains(''), mine = S.ui.broker ? gains('', S.ui.broker) : all; // con un bróker elegido, solo lo ganado en él
     if (S.ui.broker) list = list.filter((p) => assetBroker(p.assetId) === S.ui.broker || (!p.open && mine.assets.has(p.assetId)));
     list.sort((a, b) => (b.open - a.open) || a.asset.ticker.localeCompare(b.asset.ticker)); // alfabético, con las cerradas al final
+    const sig = signals(t);
     const total = t.value || 1, anyDiv = list.some((p) => p.divNet), byAsset = (id) => { const r = mine.assets.get(id); return r ? r.total - r.div : 0; }, soldCost = (id) => { const r = mine.assets.get(id); return r ? r.cost : 0; };
     const rows = list.map((p) => {
       const a = p.asset;
@@ -1675,6 +1731,7 @@
         <td class="num ${cls(p.unrealized)}">${p.unrealized !== null ? `${M(p.unrealized, { signed: 1 })}<div class="small">${pct(p.cost ? p.unrealized / p.cost : null)}</div>` : '—'}</td>
         <td class="num hide-m ${cls(byAsset(a.id))}">${byAsset(a.id) ? M(byAsset(a.id), { signed: 1 }) + rate(byAsset(a.id), soldCost(a.id)) : '—'}</td>
         ${anyDiv ? `<td class="num hide-m">${p.divNet ? M(p.divNet) : '—'}</td>` : ''}
+        <td class="num">${p.open ? signalCell(sig.get(a.id)) : '—'}</td>
         <td class="num hide-m">${p.open ? (w * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %' : '—'}</td>
       </tr>`;
     }).join('');
@@ -1685,7 +1742,7 @@
         <th class="num ${cls(sum.unreal)}">${M(sum.unreal, { signed: 1 })}<div class="small">${pct(sum.unrealPct)}</div></th>
         <th class="num hide-m ${cls(won)}">${won ? M(won, { signed: 1 }) + rate(won, list.reduce((s, p) => s + soldCost(p.assetId), 0)) : '—'}</th>
         ${anyDiv ? `<th class="num hide-m">${M(list.reduce((s, p) => s + (p.divNet || 0), 0))}</th>` : ''}
-        <th class="num hide-m">${(sum.value / total * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %</th></tr></tfoot>`;
+        <th></th><th class="num hide-m">${(sum.value / total * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %</th></tr></tfoot>`;
     return `
     <div class="kpis">
       <div class="kpi hero"><div class="lbl">Valor de mercado</div><div class="val">${M(t.value)}</div><div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)} latente</div>${dayTotal(t.open, t.value)}</div>
@@ -1701,7 +1758,7 @@
         <span class="faint small">${S.data.assets.some((a) => a.yahoo) ? 'Los precios «auto» vienen de Yahoo Finance o de la gestora del fondo y se actualizan solos; pulsa ↻ para pedirlos ahora.' : 'Escribe el precio actual y pulsa Intro.'} Haz clic en una fila para ver sus lotes FIFO.</span>
       </div>
       ${list.length ? `<div class="table-wrap"><table class="gains-table pos-table">
-        <thead><tr><th>Activo</th><th class="num">Precio actual</th><th class="num" title="Lo que te ha costado cada unidad de media, con las comisiones de compra">Precio medio</th><th class="num" title="Precio de venta con el que ganas 0 €, con todas las comisiones">Vender a 0 €</th><th class="num">Cantidad</th><th class="num">Invertido</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Realizado</th>${anyDiv ? '<th class="num hide-m">Dividendos</th>' : ''}<th class="num hide-m">Peso</th></tr></thead>
+        <thead><tr><th>Activo</th><th class="num">Precio actual</th><th class="num" title="Lo que te ha costado cada unidad de media, con las comisiones de compra">Precio medio</th><th class="num" title="Precio de venta con el que ganas 0 €, con todas las comisiones">Vender a 0 €</th><th class="num">Cantidad</th><th class="num">Invertido</th><th class="num">Valor</th><th class="num">Latente</th><th class="num hide-m">Realizado</th>${anyDiv ? '<th class="num hide-m">Dividendos</th>' : ''}<th class="num" title="Cuánto aportar respecto a lo normal, según lo que ha caído desde su máximo de 12 meses y lo que pesa su grupo. La explicación está en Resumen, en Avisos para aportar">Aviso</th><th class="num hide-m">Peso</th></tr></thead>
         <tbody>${rows}</tbody>${foot}</table></div>` : '<div class="empty">No hay posiciones abiertas.</div>'}
     </div>
     ${gainsCard(true, S.ui.broker)}`;

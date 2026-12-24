@@ -121,6 +121,8 @@ En Ajustes puedes añadir hasta cuatro grupos propios (`settings.groups`). El pe
 
 Debajo, la **calculadora de aportaciones** reparte el dinero que vayas a meter entre los grupos que se quedarían cortos, en proporción a lo que le falta a cada uno, sin vender nada. Recuerda la última cantidad (`settings.monthly`). Es solo la cuenta: no incluye comisiones ni compras mínimas.
 
+Los **avisos para aportar** (Resumen, y columna «Aviso» de Posiciones) dicen si toca lo normal, x2, x3 o x4 según la caída desde el máximo de 12 meses: 10/15/20 % en lo tranquilo, 20/30/40 % en lo que se mueve más (volatilidad anual desde el 25 %) y 30/45/60 % desde el 45 %. Acciones sueltas y criptos no pasan de x2. Si el grupo pesa 5 puntos o una cuarta parte más de lo que quieres, «No aportes». Las reglas están en `js/plan.js` (`FALLS`, `pace`, `dip`, `tooHeavy`).
+
 **Tu meta mes a mes (DCA)**: escribes cuánto quieres tener invertido y para qué día, y dice el tiempo que queda y cuánto aportar cada mes (`settings.goal`, `Plan.toGoal`). Parte del capital invertido de hoy (el coste de lo que tienes), sin suponer ninguna rentabilidad. Cuenta una aportación por mes natural, desde este mes (o el siguiente, si marcas que ya has aportado) hasta el mes del día anterior a la fecha.
 
 ## Cambiar el nombre de un bróker

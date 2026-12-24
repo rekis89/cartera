@@ -67,5 +67,39 @@
     return { missing, months, days, count, monthly: count ? Math.ceil(missing * 100 / count - 1e-6) / 100 : null, last };
   }
 
-  root.Plan = { share, contribute, rebalance, toGoal };
+  /* ---------------- Avisos para aportar ---------------- */
+  /** Caídas desde el máximo de 12 meses (en %) a partir de las que toca x2, x3 y x4. Lo que se mueve mucho necesita caer más para que sea noticia. */
+  const FALLS = { calm: [10, 15, 20], mid: [20, 30, 40], wild: [30, 45, 60] };
+  /**
+   * Máximo de los últimos 12 meses y cuánto se mueve el precio, según su historial (días en orden, precio o null por día).
+   * Devuelve {max, date, vol, kind}; vol es la volatilidad anual en % con los últimos dos años. null si no hay historial.
+   */
+  function pace(dias, prices, today, type) {
+    const t = (iso) => Date.parse(iso + 'T00:00:00Z') / 864e5, now = t(today);
+    let pts = [];
+    dias.forEach((d, i) => { const x = t(d); if (prices[i] > 0 && x <= now && x >= now - 730) pts.push([x, prices[i], d]); });
+    // Un precio suelto muy lejos de los de alrededor es un error de la fuente: fuera
+    const middle = (i) => { const near = pts.slice(Math.max(0, i - 2), i + 3).map((p) => p[1]).sort((a, b) => a - b); return near[near.length >> 1]; };
+    pts = pts.filter((p, i) => pts.length < 5 || Math.abs(p[1] / middle(i) - 1) < 0.25);
+    const year = pts.filter((p) => p[0] >= now - 365);
+    if (!year.length) return null;
+    const top = year.reduce((m, p) => (p[1] >= m[1] ? p : m)), steps = pts.slice(1).map((p, i) => Math.log(p[1] / pts[i][1]));
+    let vol = null;
+    if (steps.length >= 60) {
+      const mean = steps.reduce((s, x) => s + x, 0) / steps.length, perYear = steps.length / (pts[pts.length - 1][0] - pts[0][0]) * 365;
+      vol = Math.sqrt(steps.reduce((s, x) => s + (x - mean) ** 2, 0) / steps.length * perYear) * 100;
+    }
+    const kind = vol === null ? (type === 'Cripto' ? 'wild' : type === 'Acción' ? 'mid' : 'calm') : vol < 25 ? 'calm' : vol < 45 ? 'mid' : 'wild'; // poco historial: por su tipo
+    return { max: top[1], date: top[2], vol, kind, last: pts[pts.length - 1][1] };
+  }
+  /** Cuánto aportar respecto a lo normal: {fall (%), mult, falls, single}. Una empresa o una cripto suelta puede no recuperarse: como mucho, x2. */
+  function dip(price, p, type) {
+    const fall = Math.max(0, Math.round((1 - price / Math.max(p.max, price)) * 1000) / 10), single = type === 'Acción' || type === 'Cripto';
+    const falls = single ? FALLS[p.kind].slice(0, 1) : FALLS[p.kind];
+    return { fall, mult: 1 + falls.filter((x) => fall >= x).length, falls, single };
+  }
+  /** Si un grupo pesa bastante más de lo que se quiere: 5 puntos, o una cuarta parte más de su peso (y al menos 1 punto). En %. */
+  const tooHeavy = (now, want) => now - want >= 5 || (now - want >= 1 && now >= want * 1.25);
+
+  root.Plan = { share, contribute, rebalance, toGoal, pace, dip, tooHeavy };
 })(window);
