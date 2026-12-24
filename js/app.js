@@ -321,6 +321,36 @@
       <span class="day-when">${when} ${word}<small>frente al ${dm(m.from)}</small></span><span class="day-num"><b>${pct(dir === 'flat' ? 0 : m.rate)}</b><span>${amount}</span></span></div>`;
   }
 
+  /** Lo que ha cambiado hoy el valor de unas posiciones abiertas: la suma del último cambio de precio de cada activo.
+   *  No todos tienen precio del mismo día (los fondos publican el suyo uno o dos después): `days` lo separa por fecha.
+   *  Lo comprado después del precio anterior cuenta desde lo que costó: meter dinero no es ganar. null si no hay ningún dato. */
+  function dayChange(open) {
+    const out = { diff: 0, days: new Map(), missing: [] };
+    for (const p of open) {
+      const m = p.value !== null && p.qty > 0 ? dayMove(p.asset) : null;
+      if (!m || Date.parse(today()) - Date.parse(m.date) > 8 * 864e5) { out.missing.push(p.asset.ticker); continue; }
+      const unit = p.value / p.qty, step = unit * (1 - 1 / (1 + m.rate));
+      const held = p.asset.type === 'Fondo' ? p.entries : p.lots.map((l) => ({ date: l.date, qty: l.qty, cost: l.cost - (l.washAdj || 0) }));
+      const diff = held.reduce((t, l) => t + (l.date > m.from ? l.qty * unit - l.cost : l.qty * step), 0);
+      out.diff += diff;
+      out.days.set(m.date, (out.days.get(m.date) || 0) + diff);
+    }
+    return out.days.size ? out : null;
+  }
+  /** Línea con ese cambio para poner bajo el valor de la cartera (`value`). */
+  function dayTotal(open, value) {
+    const c = dayChange(open);
+    if (!c) return '';
+    const dir = Math.abs(c.diff) < 0.005 ? 'flat' : c.diff > 0 ? 'up' : 'down', was = value - c.diff;
+    const days = [...c.days].sort((a, b) => (a[0] < b[0] ? 1 : -1)), name = (d) => (d === today() ? 'hoy' : 'el ' + fd(d).slice(0, 5));
+    const text = days.length === 1 ? `${name(days[0][0])}, frente al día anterior`
+      : `frente al día anterior: ${days.map(([d, v]) => `<span class="nowrap">${name(d)} ${M(v, { signed: 1 })}</span>`).join(', ')}`;
+    const title = 'El último precio de cada activo comparado con el de su día anterior. Los fondos publican su precio uno o dos días después.'
+      + (c.missing.length ? ` Sin dato del día anterior: ${c.missing.join(', ')}.` : '');
+    return `<div class="day-total ${dir}" title="${esc(title)}"><span class="day-ic"><i class="ic ic-${dir}"></i></span><div>
+      <b>${M(dir === 'flat' ? 0 : c.diff, { signed: 1 })} · ${pct(dir === 'flat' || was <= 0 ? 0 : c.diff / was)}</b><small>${text}</small></div></div>`;
+  }
+
   /** «1» = 1 € por venta; «0,1%» = porcentaje del importe. Vacío o no válido: null. */
   function parseFee(txt) {
     const v = pn(String(txt || '').replace(/[%€\s]/g, ''));
@@ -1239,7 +1269,7 @@
     ${scopeNote()}
     <div class="kpis">
       <div class="kpi hero"><div class="lbl">Valor de la cartera</div><div class="val">${M(c.value)}</div>
-        <div class="delta ${cls(c.unreal)}">${M(c.unreal, { signed: 1 })} · ${pct(c.unrealPct)} latente</div></div>
+        <div class="delta ${cls(c.unreal)}">${M(c.unreal, { signed: 1 })} · ${pct(c.unrealPct)} latente</div>${dayTotal(c.open, c.value)}</div>
       <div class="kpi"><div class="lbl">Capital invertido</div><div class="val">${M(c.cost)}</div>
         <div class="delta muted">${c.open.length} posiciones abiertas</div></div>
       <div class="kpi"><div class="lbl">Impuesto estimado ${y}</div><div class="val">${M(Math.max(0, ty.total || 0))}</div>
@@ -1658,7 +1688,7 @@
         <th class="num hide-m">${(sum.value / total * 100).toLocaleString('es-ES', { maximumFractionDigits: 1 })} %</th></tr></tfoot>`;
     return `
     <div class="kpis">
-      <div class="kpi hero"><div class="lbl">Valor de mercado</div><div class="val">${M(t.value)}</div><div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)}</div></div>
+      <div class="kpi hero"><div class="lbl">Valor de mercado</div><div class="val">${M(t.value)}</div><div class="delta ${cls(t.unreal)}">${M(t.unreal, { signed: 1 })} · ${pct(t.unrealPct)} latente</div>${dayTotal(t.open, t.value)}</div>
       <div class="kpi"><div class="lbl">Invertido</div><div class="val">${M(t.cost)}</div><div class="delta muted">${t.open.length} posiciones</div></div>
       ${gainsKpi(all)}
     </div>
