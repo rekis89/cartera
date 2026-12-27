@@ -1314,7 +1314,7 @@
 
   /* ---------------- Pesos: lo que tienes y lo que quieres tener ---------------- */
   const GROUPS = [['fija', 'Renta fija'], ['variable', 'Renta variable'], ['oro', 'Metales preciosos'], ['cripto', 'Cripto']];
-  const EXTRA = ['x1', 'x2', 'x3', 'x4']; // huecos para grupos propios, cada uno con su color (.g-x1…)
+  const EXTRA = ['x1', 'x2', 'x3', 'x4']; // huecos para grupos propios, cada uno con su color rayado (.g-x1…)
   /** Los grupos de siempre y los añadidos en Ajustes (settings.groups = [{id, name}]). El nombre lo escribe el usuario: va con esc(). */
   const groups = () => [...GROUPS, ...(S.data.settings.groups || []).filter((g) => EXTRA.includes(g.id)).map((g) => [g.id, g.name])];
   const groupName = (k) => (groups().find(([x]) => x === k) || ['', ''])[1];
@@ -1352,7 +1352,7 @@
     const total = Object.values(have).reduce((s, v) => s + v, 0) || 1;
     const rows = groups().map(([k, l]) => [k, esc(l)]).map(([k, label]) => ({ k, label, now: have[k] / total * 100, want: want[k], diff: have[k] - total * want[k] / 100, names: t.open.filter((p) => groupOf(p.asset) === k).map((p) => p.asset.ticker) }));
     const strip = (label, key) => `<div class="mix-row"><span class="muted small">${label}</span>
-      <div class="mix" role="img" aria-label="${label}: ${rows.map((r) => `${r.label} ${p1(r[key])}`).join(', ')}">${rows.filter((r) => r[key] > 0.05).map((r) => `<i class="g-${r.k}" style="flex:${r[key].toFixed(3)} 1 0" title="${r.label}: ${p1(r[key])}"></i>`).join('')}</div></div>`;
+      <div class="mix" role="img" aria-label="${label}: ${rows.map((r) => `${r.label} ${p1(r[key])}`).join(', ')}">${rows.filter((r) => r[key] > 0.05).map((r) => `<i class="g-${r.k}" style="flex:${r[key].toFixed(3)} 1 0" title="${r.label}: ${p1(r[key])}">${r[key] >= 20 && !EXTRA.includes(r.k) ? r.label : ''}</i>`).join('')}</div></div>`;
     const gap = (r) => (Math.abs(r.now - r.want) < 0.5 ? '<span class="muted">En su sitio</span>' : `<span class="muted">${r.diff > 0 ? '▲ Te sobran' : '▼ Te faltan'}</span> <b>${M(Math.abs(r.diff))}</b>`);
     return `<div class="card mix-card"><div class="card-head"><h3>Lo que tienes y lo que quieres<span class="sub">Tus inversiones por grupos, por su valor de hoy${brokerScope() ? ', con todos tus brókeres' : ''}</span></h3><a href="#ajustes" class="small" id="toTargets">Cambiar pesos</a></div>
       ${strip('Tienes', 'now')}${strip('Quieres', 'want')}
@@ -2229,8 +2229,8 @@
     return `${taxToolbar(years, 'all')}
     ${resultCard('all')}
     <div class="kpis">
-      <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(t.gains)}</div><div class="delta muted">${t.salesCount} ventas en total</div></div>
-      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(t.losses)}</div><div class="delta muted">${pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar'}</div></div>
+      <div class="kpi"><div class="lbl">Ganancias</div><div class="val ${cls(t.gains)}">${M(t.gains)}</div><div class="delta muted">${t.salesCount} ventas en total</div></div>
+      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val ${cls(t.losses)}">${M(t.losses)}</div><div class="delta muted">${pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar'}</div></div>
       ${t.divCount ? `<div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(t.divGross)}</div><div class="delta muted">${t.divCount} cobros</div></div>` : ''}
       <div class="kpi hero"><div class="lbl">Renta estimada, suma de años</div><div class="val">${M(t.total)}</div><div class="delta muted">${t.prop ? `inversiones ${M(t.result)} · fondeo ${M(t.prop.result)}` : t.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
     </div>
@@ -2443,8 +2443,8 @@
     ${taxToolbar(years, y)}
     ${resultCard(y)}
     <div class="kpis">
-      <div class="kpi"><div class="lbl">Ganancias</div><div class="val pos">${M(r.gains)}</div><div class="delta muted">${sales.filter((s) => s.computable > 0).length} ventas</div></div>
-      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val neg">${M(r.losses)}</div><div class="delta muted">${r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas'}</div></div>
+      <div class="kpi"><div class="lbl">Ganancias</div><div class="val ${cls(r.gains)}">${M(r.gains)}</div><div class="delta muted">${sales.filter((s) => s.computable > 0).length} ventas</div></div>
+      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val ${cls(r.losses)}">${M(r.losses)}</div><div class="delta muted">${r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas'}</div></div>
       <div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(r.divGross)}</div><div class="delta muted">${divs.length} cobros</div></div>
       <div class="kpi hero"><div class="lbl">Resultado estimado de la Renta</div><div class="val ${r.total > 0.005 ? '' : 'pos'}">${M(r.total)}</div><div class="delta muted">${r.prop ? `inversiones ${M(r.result)} · fondeo ${M(r.prop.result)}` : r.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
     </div>
