@@ -92,6 +92,7 @@ a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .faint { color: var(--faint); }
 .pos { color: var(--pos); }
 .neg { color: var(--neg); }
+.inc { color: var(--info); } /* dividendos, del mismo azul que su etiqueta en Operaciones */
 .num, td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row { display: flex; align-items: center; }
 .gap { gap: 10px; } .gap-s { gap: 6px; }
@@ -219,6 +220,11 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
 .kpi:not(.hero):has(.val.pos) { background: var(--t-pos); box-shadow: none; } .kpi:not(.hero):has(.val.neg) { background: var(--t-neg); box-shadow: none; }
 :is(.val, .gains-total).pos::before, :is(.val, .gains-total).neg::before { content: "▲" / ""; display: inline-block; margin-right: .3em; font-size: .6em; letter-spacing: 0; vertical-align: .22em; }
 :is(.val, .gains-total).neg::before { content: "▼" / ""; }
+.kpi:not(.hero):has(.val.inc) { background: var(--t-info); box-shadow: none; }
+/* Icono relleno en la esquina, como «Hoy sube» y «Hoy baja» en Activos */
+.kpi.with-ic .lbl { padding-right: 40px; } .k-ic { position: absolute; top: 15px; right: 16px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; }
+.kpi:has(.val.pos) .k-ic { background: var(--f-pos); color: var(--s-pos); } .kpi:has(.val.neg) .k-ic { background: var(--f-neg); color: var(--s-neg); } .kpi:has(.val.inc) .k-ic { background: var(--info); color: var(--surface); }
+@media (max-width: 760px) { .tax-kpis .kpi:nth-child(4) { grid-column: 1 / -1; } .kpi.with-ic .lbl { padding-right: 26px; } .k-ic { top: 12px; right: 12px; width: 26px; height: 26px; border-radius: 9px; } .k-ic .ic { width: 15px; height: 15px; } }
 /* En las tablas, la flecha va con el porcentaje */
 :is(td, th).num.pos > .small::before { content: "▲ " / ""; font-size: .75em; } :is(td, th).num.neg > .small::before { content: "▼ " / ""; font-size: .75em; }
 .kpi:not(.hero) { --muted: color-mix(in srgb, var(--text) 78%, transparent); }
@@ -452,7 +458,7 @@ details[open]:not(.broker-group) > summary::after { transform: translateY(3px) r
 .gains-parts dd { margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .gains .hint { margin: 0; }
 .gains-table tfoot th { font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); border-bottom: none; padding-top: 12px; }
-.gains-table tfoot th.pos { color: var(--pos); } .gains-table tfoot th.neg { color: var(--neg); }
+.gains-table tfoot th.pos { color: var(--pos); } .gains-table tfoot th.neg { color: var(--neg); } .gains-table tfoot th.inc { color: var(--info); }
 .sort { display: inline-flex; align-items: center; gap: 4px; margin: -6px; padding: 6px; border: none; border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; white-space: nowrap; }
 .sort i { font-style: normal; font-size: 9px; opacity: .55; } .sort:hover, .sort.on { color: var(--text); } .sort.on i { opacity: 1; color: var(--accent); }
 .gains { scroll-margin-top: 84px; }
@@ -635,7 +641,10 @@ details[open]:not(.broker-group) > summary::after { transform: translateY(3px) r
 .res-card { margin-bottom: 16px; }
 .res-sum { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin: 0; }
 .res-sum dt { color: var(--muted); font-size: 12.5px; } .res-sum > i { font-style: normal; color: var(--muted); }
-.res-sum dd { margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.res-sum dd { margin: 4px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.res-sum dd:is(.pos, .neg, .inc) { width: fit-content; padding: 3px 11px; border-radius: 13px; } .res-sum dd.pos { background: var(--f-pos); color: var(--s-pos); } .res-sum dd.neg { background: var(--f-neg); color: var(--s-neg); } .res-sum dd.inc { background: var(--t-info); }
+.res-sum dd.pos::before { content: "▲ " / ""; font-size: .7em; } .res-sum dd.neg::before { content: "▼ " / ""; font-size: .7em; }
+.res-sum > i { padding-bottom: 3px; }
 .res-card .hint { margin: 12px 0 0; }
 @media (max-width: 640px) {
   .res-sum { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 8px; } .res-sum > i { display: none; }

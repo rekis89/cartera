@@ -2202,9 +2202,20 @@
     const why = [Math.abs(g.tax - (g.total - g.div)) > 0.005 && 'la regla de los dos meses, que cambia de fecha parte de las pérdidas', Math.abs(div - g.div) > 0.005 && 'los impuestos que ya te quitaron de los dividendos'].filter(Boolean);
     return `<div class="card res-card"><div class="card-head"><h3>${y === 'all' ? 'Resultado de todos los años' : `Resultado de ${y}${y === thisYear() ? ' <span class="pill">en curso</span>' : ''}`}<span class="sub">Lo ${res < -0.005 ? 'perdido' : 'ganado'} antes de impuestos. Cuentan siempre todos tus brókeres.</span></h3></div>
       <div class="gains-row"><div class="gains-total ${cls(res)}">${M(res, { signed: 1 })}</div>
-        <dl class="res-sum"><i>=</i>${part('Ganancias', M(r.gains), cls(r.gains))}<i>−</i>${part('Pérdidas computables', M(-r.losses), cls(r.losses))}${r.divCount ? `<i>+</i>${part(r.divFees > 0.005 ? 'Dividendos menos gastos' : 'Dividendos', M(div), cls(div))}` : ''}</dl></div>
+        <dl class="res-sum"><i>=</i>${part('Ganancias', M(r.gains), cls(r.gains))}<i>−</i>${part('Pérdidas computables', M(-r.losses), cls(r.losses))}${r.divCount ? `<i>+</i>${part(r.divFees > 0.005 ? 'Dividendos menos gastos' : 'Dividendos', M(div), div > 0.005 ? 'inc' : cls(div))}` : ''}</dl></div>
       ${why.length ? `<p class="hint">En Posiciones sale ${M(g.total, { signed: 1 })}. La diferencia es por ${why.join(', y por ')}. Para la Renta vale la cifra de aquí.</p>` : ''}
       ${r.prop ? `<p class="hint">Aparte, con las cuentas de fondeo: ${M(r.prop.cash, { signed: 1 })} (lo cobrado menos cuotas y gastos).</p>` : ''}
+    </div>`;
+  }
+  /** Las cuatro tarjetas de arriba, iguales en un año y en «Todo»: primero la Renta, como la tarjeta principal del resto de pestañas. */
+  function taxKpis(r, title, sales, losses) {
+    const tile = (label, v, c, icon, text) => `<div class="kpi ${c ? 'with-ic' : ''}">${c ? `<span class="k-ic"><i class="ic ${icon}"></i></span>` : ''}<div class="lbl">${label}</div><div class="val ${c}">${M(v)}</div><div class="delta muted">${text}</div></div>`;
+    const back = r.total < -0.005;
+    return `<div class="kpis tax-kpis">
+      <div class="kpi hero"><div class="lbl">${title}</div><div class="val">${M(r.total)}</div><div class="delta ${back ? 'pos' : 'muted'}">${r.prop ? `inversiones ${M(r.result)} · fondeo ${M(r.prop.result)}` : back ? 'a devolver' : r.total > 0.005 ? 'a pagar (parte del ahorro)' : 'nada que pagar'}</div></div>
+      ${tile('Ganancias', r.gains, cls(r.gains), 'ic-up', sales)}
+      ${tile('Pérdidas computables', r.losses, cls(r.losses), 'ic-down', losses)}
+      ${r.divCount ? tile('Dividendos brutos', r.divGross, 'inc', 'ic-wallet', `${r.divCount} ${r.divCount === 1 ? 'cobro' : 'cobros'}`) : ''}
     </div>`;
   }
   function viewFiscalAll(years) {
@@ -2216,7 +2227,7 @@
     const cols = [
       ['Ventas', (r) => r.salesCount], ['Ganancias', (r) => M(r.gains), (r) => cls(r.gains)], ['Pérdidas', (r) => M(r.losses), (r) => cls(r.losses)],
       ['Saldo', (r) => `<b>${M(r.netGains, { signed: 1 })}</b>`, (r) => cls(r.netGains)],
-      t.divCount && ['Dividendos', (r) => M(r.divGross)],
+      t.divCount && ['Dividendos', (r) => M(r.divGross), (r) => (r.divGross > 0.005 ? 'inc' : '')],
       comp(t) > 0.005 && ['Pérdidas aplicadas', (r) => (comp(r) ? M(-comp(r)) : '—')],
       ['Base del ahorro', (r) => M(r.base)], ['Cuota', (r) => M(r.cuota)],
       ded(t) > 0.005 && ['Retenciones y deducción', (r) => (ded(r) ? M(-ded(r)) : '—')],
@@ -2228,12 +2239,7 @@
     const gs = Object.entries(groups);
     return `${taxToolbar(years, 'all')}
     ${resultCard('all')}
-    <div class="kpis">
-      <div class="kpi"><div class="lbl">Ganancias</div><div class="val ${cls(t.gains)}">${M(t.gains)}</div><div class="delta muted">${t.salesCount} ventas en total</div></div>
-      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val ${cls(t.losses)}">${M(t.losses)}</div><div class="delta muted">${pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar'}</div></div>
-      ${t.divCount ? `<div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(t.divGross)}</div><div class="delta muted">${t.divCount} cobros</div></div>` : ''}
-      <div class="kpi hero"><div class="lbl">Renta estimada, suma de años</div><div class="val">${M(t.total)}</div><div class="delta muted">${t.prop ? `inversiones ${M(t.result)} · fondeo ${M(t.prop.result)}` : t.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
-    </div>
+    ${taxKpis(t, 'Renta estimada, suma de años', `${t.salesCount} ventas en total`, pend > 0.005 ? `${M(pend)} aún por compensar` : 'nada por compensar')}
     <div class="card" style="margin-bottom:16px"><div class="card-head"><h3>Año por año<span class="sub">Haz clic en un año para ver su detalle</span></h3></div>
       <div class="table-wrap"><table class="gains-table"><thead><tr><th>Año</th>${cols.map(([h]) => `<th class="num">${h}</th>`).join('')}</tr></thead>
         <tbody>${rows.map((r) => `<tr class="click" data-year-row="${r.year}"><td><b>${r.year}</b>${r.year === thisYear() ? ' <span class="pill">en curso</span>' : ''}</td>${cells(r, 'td')}</tr>`).join('')}</tbody>
@@ -2257,18 +2263,19 @@
     const sum = (rows, k) => rows.reduce((t, x) => t + x[k], 0);
     const opt = (v) => (v > 0.005 ? M(v) : '—');
     const who = (x) => `<b>${esc(x.name || x.ticker)}</b>${x.name && x.name !== x.ticker ? ` <span class="faint small">${esc(x.ticker)}</span>` : ''}${x.isin ? `<div class="faint small">${esc(x.isin)}</div>` : ''}${x.late ? '<div class="small warn-text">Con pérdida aplazada: ponla en un alta aparte</div>' : ''}`;
-    /** Tabla de un apartado: cols = [título, casilla, valor]; foot = casillas con la suma */
+    /** Tabla de un apartado: cols = [título, casilla, valor, color]; foot = casillas con la suma */
+    const up = (k) => (x) => (x[k] > 0.005 ? 'pos' : ''), down = (k) => (x) => (x[k] > 0.005 ? 'neg' : '');
     const table = (rows, first, cols, foot) => `<div class="table-wrap"><table class="gains-table"><thead><tr><th>${first}</th><th class="num">Ventas</th>${cols.map(([h, n]) => `<th class="num">${h}${n ? `<br>${box(n)}` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((x) => `<tr><td>${who(x)}</td><td class="num">${x.n}</td>${cols.map((c) => `<td class="num">${c[2](x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-      ${foot ? `<div class="box-sums">${foot.map(([n, l, v]) => `<div>${box(n)} <span class="muted">${l}</span> <b>${M(v)}</b></div>`).join('')}</div>` : ''}`;
+      <tbody>${rows.map((x) => `<tr><td>${who(x)}</td><td class="num">${x.n}</td>${cols.map((c) => `<td class="num ${c[3] ? c[3](x) : ''}">${c[2](x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      ${foot ? `<div class="box-sums">${foot.map(([n, l, v]) => `<div>${box(n)} <span class="muted">${l}</span> <b class="${v > 0.005 ? (l.includes('pérdidas') ? 'neg' : 'pos') : ''}">${M(v)}</b></div>`).join('')}</div>` : ''}`;
     const card = (title, where, body, note) => `<div class="card"><div class="card-head"><h3>${title}<span class="sub">${where}</span></h3></div>${body}${note ? `<p class="hint">${note}</p>` : ''}</div>`;
     const old = (rows) => { const v = sum(rows, 'oldLoss'); return v > 0.005 ? ` La adquisición incluye ${M(v)} de pérdidas que quedaron aplazadas antes: por eso puede no coincidir con la de tu bróker.` : ''; };
     const F2 = 'Ganancias y pérdidas patrimoniales → transmisiones de elementos patrimoniales → ';
-    const std = (a, c, g, p, q) => [['Transmisión', a, (x) => M(x.sold)], ['Adquisición', c, (x) => M(x.cost)], ['Ganancia', g, (x) => opt(x.gain)], ['Pérdida', p, (x) => opt(x.loss)], ['Pérdida que cuenta este año', q, (x) => opt(x.lossNow)]];
+    const std = (a, c, g, p, q) => [['Transmisión', a, (x) => M(x.sold)], ['Adquisición', c, (x) => M(x.cost)], ['Ganancia', g, (x) => opt(x.gain), up('gain')], ['Pérdida', p, (x) => opt(x.loss), down('loss')], ['Pérdida que cuenta este año', q, (x) => opt(x.lossNow), down('lossNow')]];
     const NIF = 'Pide también el NIF del fondo: suele venir en tus datos fiscales; si no, te lo da tu bróker.';
     const out = [];
     if (b.cripto.length) out.push(card('Criptomonedas', F2 + 'monedas virtuales', table(b.cripto, `Moneda ${box('1802')}`,
-      [['Transmisión', '1804', (x) => M(x.sold)], ['Adquisición', '1806', (x) => M(x.cost)], ['Ganancia', '1812', (x) => opt(x.gain)], ['Pérdida', '1808', (x) => opt(x.lossNow)]],
+      [['Transmisión', '1804', (x) => M(x.sold)], ['Adquisición', '1806', (x) => M(x.cost)], ['Ganancia', '1812', (x) => opt(x.gain), up('gain')], ['Pérdida', '1808', (x) => opt(x.lossNow), down('lossNow')]],
       [['1814', 'Suma de ganancias', sum(b.cripto, 'gain')], ['1813', 'Suma de pérdidas', sum(b.cripto, 'lossNow')]]),
       `En el tipo de contraprestación ${box('1803')} elige dinero (euros). Las ventas con ganancia y con pérdida de cada moneda van en líneas separadas; el detalle de cada venta está al final. Suele faltar en los datos fiscales: revísalo.`));
     if (b.acciones.length) out.push(card('Acciones', F2 + 'acciones negociadas', table(b.acciones, `Empresa ${box('0327')}`, std('0328', '0331', '0332', '0337', '0338'),
@@ -2283,8 +2290,8 @@
       if (b.etc.length) lines.push(['0031', 'Venta de ETC: transmisión de otros activos financieros', etc]);
       if (r.divFees > 0.005) lines.push(['0037', 'Gastos de administración y depósito', r.divFees]);
       out.push(card([b.etc.length && 'Oro y otros ETC', divs.length && 'Dividendos'].filter(Boolean).join(' · '),'Rendimientos del capital mobiliario → a integrar en la base del ahorro',
-        `<div class="tax-lines">${lines.map(([n, l, v]) => `<div class="tax-line"><span>${box(n)} ${l}</span><b>${M(v)}</b></div>`).join('')}</div>
-        ${b.etc.length ? table(b.etc, 'ETC', [['Transmisión', '', (x) => M(x.sold)], ['Adquisición', '', (x) => M(x.cost)], ['Aplazado', '', (x) => opt(x.deferred)], ['Rendimiento', '', (x) => M(x.net, { signed: 1 })]]) : ''}`,
+        `<div class="tax-lines">${lines.map(([n, l, v]) => `<div class="tax-line"><span>${box(n)} ${l}</span><b class="${n === '0029' ? 'inc' : n === '0031' ? cls(v) : ''}">${M(v)}</b></div>`).join('')}</div>
+        ${b.etc.length ? table(b.etc, 'ETC', [['Transmisión', '', (x) => M(x.sold)], ['Adquisición', '', (x) => M(x.cost)], ['Aplazado', '', (x) => opt(x.deferred)], ['Rendimiento', '', (x) => M(x.net, { signed: 1 }), (x) => cls(x.net)]]) : ''}`,
         b.etc.length ? `Un ETC es un valor de deuda y por eso va aquí y no con las acciones (consulta V0267-25 de Tributos, sobre un ETC de petróleo; aplicarla al oro es una interpretación razonable, no literal). Si tu bróker te retuvo un 19 % al vender, la retención va en ${box('0597')}: la app no la guarda, cópiala de tus datos fiscales.${old(b.etc)}` : ''));
     }
     if (r.whES > 0.005 || r.whOrigin > 0.005) out.push(card('Retenciones de dividendos', 'Lo que ya pagaste',
@@ -2304,7 +2311,7 @@
         `Va en la base general, según la consulta vinculante V1722-23 de Tributos. Si presentaste el modelo 130 cada trimestre, lo que pagaste se resta en ${box('0604')}. Se cuenta por la fecha de cobro: para hacerlo así hay que marcar ${box('0169')}. El epígrafe del IAE ${box('0167')} es el de tu alta en Hacienda.`));
     }
     const pend = r.pending.reduce((t, p) => t + p.amount, 0);
-    const line = (n, l, v, o) => `<div class="tax-line"><span>${n ? box(n) + ' ' : ''}${l}</span><b>${M(v, o)}</b></div>`;
+    const line = (n, l, v, o) => `<div class="tax-line"><span>${n ? box(n) + ' ' : ''}${l}</span><b class="${o ? cls(v) : ''}">${M(v, o)}</b></div>`;
     const check = card('Para comprobar', 'Renta Web lo calcula solo. Si solo tienes estas inversiones, debería salirte casi igual',
       `<div class="tax-lines">
         ${line(r.gp < 0 ? '0425' : '0424', 'Saldo de ganancias y pérdidas patrimoniales', r.gp, { signed: 1 })}
@@ -2318,7 +2325,7 @@
     const alerts = [];
     if (today() < `${y + 1}-03-01`) alerts.push(['warn', '!', `${y === thisYear() ? `El año ${y} aún no ha terminado: esto es un borrador. ` : ''}Genera el informe definitivo a partir del 1 de marzo de ${y + 1}: si recompras algo en los dos meses siguientes a venderlo con pérdidas, esa pérdida se aplaza.`]);
     if (y !== BOXES_YEAR) alerts.push(['info', 'i', `Los números de casilla son los de la Renta ${BOXES_YEAR}, el modelo con el que se hizo esta app. En la de ${y} pueden ser otros: guíate por el nombre del apartado.`]);
-    const saleRows = sales.map((s) => `<tr><td>${fd(s.date)}</td><td><b>${esc(s.ticker)}</b></td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num">${M(s.gain, { signed: 1 })}</td><td class="num">${opt(s.deferred)}</td><td class="buy-dates">${(() => { const d = [...new Set(s.matches.map((m) => m.buyDate))].sort(); return d.length > 2 ? `${fd(d[0])} a ${fd(d[d.length - 1])}` : d.map(fd).join(', '); })()}</td></tr>`).join('');
+    const saleRows = sales.map((s) => `<tr><td>${fd(s.date)}</td><td><b>${esc(s.ticker)}</b></td><td class="num">${qf(s.qty)}</td><td class="num">${M(s.proceeds)}</td><td class="num">${M(s.cost)}</td><td class="num ${cls(s.gain)}">${M(s.gain, { signed: 1 })}</td><td class="num">${opt(s.deferred)}</td><td class="buy-dates">${(() => { const d = [...new Set(s.matches.map((m) => m.buyDate))].sort(); return d.length > 2 ? `${fd(d[0])} a ${fd(d[d.length - 1])}` : d.map(fd).join(', '); })()}</td></tr>`).join('');
     return `<div class="toolbar">
       <button class="btn ghost sm" id="docBack">← Volver a Fiscalidad</button><span class="grow"></span>
       <button class="btn primary sm" id="docPrint">Guardar en PDF o imprimir</button>
@@ -2442,21 +2449,16 @@
     return `
     ${taxToolbar(years, y)}
     ${resultCard(y)}
-    <div class="kpis">
-      <div class="kpi"><div class="lbl">Ganancias</div><div class="val ${cls(r.gains)}">${M(r.gains)}</div><div class="delta muted">${sales.filter((s) => s.computable > 0).length} ventas</div></div>
-      <div class="kpi"><div class="lbl">Pérdidas computables</div><div class="val ${cls(r.losses)}">${M(r.losses)}</div><div class="delta muted">${r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas'}</div></div>
-      <div class="kpi"><div class="lbl">Dividendos brutos</div><div class="val">${M(r.divGross)}</div><div class="delta muted">${divs.length} cobros</div></div>
-      <div class="kpi hero"><div class="lbl">Resultado estimado de la Renta</div><div class="val ${r.total > 0.005 ? '' : 'pos'}">${M(r.total)}</div><div class="delta muted">${r.prop ? `inversiones ${M(r.result)} · fondeo ${M(r.prop.result)}` : r.result > 0.005 ? 'a pagar (parte del ahorro)' : 'a devolver / sin cuota'}</div></div>
-    </div>
+    ${taxKpis(r, `Renta estimada de ${y}`, ((n) => `${n} ${n === 1 ? 'venta' : 'ventas'}`)(sales.filter((s) => s.computable > 0).length), r.deferred ? `${M(r.deferred)} diferidas (2 meses)` : 'sin pérdidas diferidas')}
     <div class="grid-2b">
       <div class="card"><div class="card-head"><h3>Cálculo estimado ${y}<span class="sub">Lo que pagarías por estas inversiones, paso a paso</span></h3></div>
         <p class="tax-sum">${why.sum}</p>
         <p class="hint tax-boxes">Hacienda separa lo que ganas en dos cajones: el <b>1</b> es lo que ganas o pierdes al vender cripto, acciones, ETF y fondos; el <b>2</b> son los dividendos y el oro (ETC).</p>
         <div class="tax-lines">
           ${Object.keys(groups).length > 1 ? Object.entries(groups).map(([k, v]) => line(`↳ ${k}`, M(v, { signed: 1 }), why.groups[k], 'small', cls(v))).join('') : ''}
-          ${line('Saldo de ganancias y pérdidas patrimoniales', M(r.gp, { signed: 1 }), why.gp)}
-          ${sales.some((s) => s.assetType === 'ETC') ? line('Ventas de ETC (capital mobiliario)', M(r.etc, { signed: 1 }), why.etc) : ''}
-          ${line('Dividendos brutos − gastos', M(r.divGross - r.divFees), why.div)}
+          ${line('Saldo de ganancias y pérdidas patrimoniales', M(r.gp, { signed: 1 }), why.gp, '', cls(r.gp))}
+          ${sales.some((s) => s.assetType === 'ETC') ? line('Ventas de ETC (capital mobiliario)', M(r.etc, { signed: 1 }), why.etc, '', cls(r.etc)) : ''}
+          ${line('Dividendos brutos − gastos', M(r.divGross - r.divFees), why.div, '', r.divGross - r.divFees > 0.005 ? 'inc' : '')}
           ${r.compCurrent ? line('Compensado entre los dos cajones (máx. 25 %)', M(-r.compCurrent), why.comp) : ''}
           ${r.compPrev ? line('Pérdidas de años anteriores aplicadas', M(-r.compPrev), why.prev) : ''}
           ${line('Base del ahorro', M(r.base), why.base)}
@@ -2477,8 +2479,8 @@
       </div>
       <div class="card"><div class="card-head"><h3>Dividendos ${y}</h3></div>
       ${divs.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Valor</th><th class="num">Bruto</th><th class="num">Ret. origen</th><th class="num">Ret. España</th><th class="num">Gastos</th><th class="num">Neto</th></tr></thead><tbody>
-      ${divs.map((d) => `<tr><td>${fd(d.date)}</td><td><b>${esc(d.ticker)}</b> <span class="faint small hide-m">${esc(d.isin)}</span></td><td class="num">${M(d.gross)}</td><td class="num">${M(d.whOrigin)}</td><td class="num">${M(d.whES)}</td><td class="num">${M(d.fee)}</td><td class="num">${M(d.net)}</td></tr>`).join('')}
-      <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${M(r.divGross)}</b></td><td class="num"><b>${M(r.whOrigin)}</b></td><td class="num"><b>${M(r.whES)}</b></td><td class="num"><b>${M(r.divFees)}</b></td><td class="num"><b>${M(divs.reduce((s, d) => s + d.net, 0))}</b></td></tr>
+      ${divs.map((d) => `<tr><td>${fd(d.date)}</td><td><b>${esc(d.ticker)}</b> <span class="faint small hide-m">${esc(d.isin)}</span></td><td class="num">${M(d.gross)}</td><td class="num">${M(d.whOrigin)}</td><td class="num">${M(d.whES)}</td><td class="num">${M(d.fee)}</td><td class="num inc">${M(d.net)}</td></tr>`).join('')}
+      <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${M(r.divGross)}</b></td><td class="num"><b>${M(r.whOrigin)}</b></td><td class="num"><b>${M(r.whES)}</b></td><td class="num"><b>${M(r.divFees)}</b></td><td class="num inc"><b>${M(divs.reduce((s, d) => s + d.net, 0))}</b></td></tr>
       </tbody></table></div>` : '<p class="muted">No hay dividendos este año.</p>'}
       </div>
     </div>
