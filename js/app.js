@@ -281,7 +281,7 @@
     f.addEventListener('submit', (e) => { e.preventDefault(); if (addBroker(f.elements.name.value)) closeModal(); });
   }
   const assetColor = (a) => PALETTE[Math.max(0, S.data.assets.indexOf(a)) % PALETTE.length];
-  const badge = (a) => `<span class="tk-badge" style="background:${assetColor(a)}">${esc((a.ticker || '?').slice(0, 4))}</span>`;
+  const badge = (a) => `<span class="tk-badge" style="--c:${assetColor(a)}">${esc((a.ticker || '?').slice(0, 4))}</span>`;
 
   /** Precio vigente: siempre el leído de Yahoo o de la gestora; el escrito a mano solo si no hay ninguno leído. */
   function priceOf(a) {
@@ -2638,7 +2638,7 @@
     for (const s of Money.sort(S.data.money)) for (const r of s.rows) { const k = Money.norm(r.bank); if (!seen.includes(k)) seen.push(k); }
     return PALETTE[Math.max(0, seen.indexOf(Money.norm(name))) % PALETTE.length];
   }
-  const bankBadge = (name) => `<span class="tk-badge" style="background:${bankColor(name)}">${esc((/\s/.test(name.trim()) ? name.trim().split(/\s+/).map((w) => w[0]).join('') : name.trim()).slice(0, 3).toUpperCase() || '?')}</span>`;
+  const bankBadge = (name) => `<span class="tk-badge" style="--c:${bankColor(name)}">${esc((/\s/.test(name.trim()) ? name.trim().split(/\s+/).map((w) => w[0]).join('') : name.trim()).slice(0, 3).toUpperCase() || '?')}</span>`;
 
   function viewMoney() {
     const hist = Money.history(S.data.money);
@@ -3524,6 +3524,11 @@
   }
 
   /* ===================== Eventos globales ===================== */
+  // El color de la barra del móvil acompaña al tema
+  function setTheme(t) {
+    document.documentElement.dataset.theme = t;
+    $('meta[name="theme-color"]').content = t === 'light' ? '#f2f6f3' : '#0b1310';
+  }
   function bindGlobal() {
     window.addEventListener('hashchange', () => { if (S.data) route(); });
     $('#addOpBtn').addEventListener('click', () => (S.view === 'operaciones' && S.ui.opsTab === 'props' ? openProp(null, 'pay') : openOp(null)));
@@ -3531,7 +3536,7 @@
     $('#pricesBtn').addEventListener('click', refreshPrices);
     $('#themeBtn').addEventListener('click', () => {
       const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = t; localStorage.setItem(THEME_KEY, t);
+      setTheme(t); localStorage.setItem(THEME_KEY, t);
       render();
     });
     $('#privacyBtn').addEventListener('click', () => {
@@ -3583,8 +3588,7 @@
 
   /* ===================== Arranque ===================== */
   async function init() {
-    document.documentElement.dataset.theme = localStorage.getItem(THEME_KEY) ||
-      (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    setTheme(localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
     if (localStorage.getItem(PRIV_KEY)) { document.body.classList.add('privacy'); $('#privacyBtn').classList.add('on'); }
     if (!window.crypto || !crypto.subtle) {
       $('#lock .lock-sub').innerHTML = '<b class="neg">Este navegador no permite cifrado aquí. Abre la app desde https:// (GitHub Pages) o localhost.</b>';
