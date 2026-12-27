@@ -290,7 +290,7 @@
     return { price: a.price, date: a.price ? a.priceDate : null, auto: false };
   }
   const hhmm = (d) => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-  /** «auto · 21/12» bajo el precio (la hora, si es de hoy); en naranja si tiene más de una semana. */
+  /** «auto · 21/12» bajo el precio (la hora, si es de hoy); en amarillo si tiene más de una semana. */
   function priceNote(a) {
     const p = priceOf(a);
     if (!p.price || !p.date) return '';
@@ -2566,11 +2566,11 @@
       const dist = a.target && price ? price / a.target - 1 : null;
       return `<div class="card asset-card" data-asset="${a.id}">
         <div class="tk">${badge(a)}<div class="grow"><div class="tk-name">${esc(a.ticker)}</div><div class="tk-sub">${esc(a.name || '')}</div></div>
-          ${st === 'open' ? '<span class="pill buy">En cartera</span>' : st === 'closed' ? '<span class="pill">Cerrada</span>' : ''}${a.watch ? ' <span class="pill split">★ Sigo</span>' : ''}</div>
+          ${st === 'open' ? '<span class="pill on">En cartera</span>' : st === 'closed' ? '<span class="pill">Cerrada</span>' : ''}${a.watch ? ' <span class="pill split">★ Sigo</span>' : ''}</div>
         ${assetTags(a)}
         <div class="meta"><span class="muted">Precio</span><span class="price-cell"><b>${price ? cur(price, a.currency) : '—'}</b>${priceNote(a)}</span></div>
         ${dayStrip(a)}
-        ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="${dist > 0 ? 'neg' : 'pos'} small">(${pct(dist)})</span></span></div>` : ''}
+        ${a.target ? `<div class="meta"><span class="muted">Objetivo</span><span>${cur(a.target, a.currency)} <span class="muted small">(${pct(dist)})</span></span></div>` : ''}
         ${p && p.open ? `<div class="meta"><span class="muted">Posición</span><span>${qf(p.qty)} acc. · ${M(p.value ?? p.cost)}</span></div>` : ''}
         ${heldRow(p)}
         ${wonRow(a)}
@@ -2872,7 +2872,7 @@
         </div>
       </div>
 
-      <div class="card"><div class="card-head"><h3>Cartera online</h3><span class="pill ${ghReady() ? 'dividend' : ''}">${ghReady() ? 'Conectada' : 'Sin conectar'}</span></div>
+      <div class="card"><div class="card-head"><h3>Cartera online</h3><span class="pill ${ghReady() ? 'on' : ''}">${ghReady() ? 'Conectada' : 'Sin conectar'}</span></div>
         <p>Ten la misma cartera en el móvil y en el ordenador. Se guarda <b>cifrada</b> en un repositorio <b>privado</b> tuyo de GitHub.</p>
         <form id="ghForm" class="stack">
           <h4 class="step">1 · Conectar este dispositivo</h4>
@@ -2897,7 +2897,7 @@
           </div>
         </form>
         <div class="stack" style="margin-top:18px">
-          <h4 class="step">2 · Entrar solo con la contraseña en cualquier dispositivo ${S.access ? '<span class="pill dividend">Activo</span>' : ''}</h4>
+          <h4 class="step">2 · Entrar solo con la contraseña en cualquier dispositivo ${S.access ? '<span class="pill on">Activo</span>' : ''}</h4>
           <p>${S.access ? 'Cualquier dispositivo que abra esta web te pedirá solo la contraseña. Vuelve a crear el fichero si renuevas la llave.' : 'Crea el fichero <b>acceso.json</b> y súbelo al repositorio de la web. Dentro va la llave, cifrada con tu contraseña.'}</p>
           <div class="btns">
             <button type="button" class="btn ${S.access ? 'ghost' : 'primary'} sm" id="accessBtn" ${ghReady() && !S.demo ? '' : 'disabled'}>Crear acceso.json</button>

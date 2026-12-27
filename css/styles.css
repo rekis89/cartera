@@ -1,13 +1,15 @@
 /* ===================== Cartera FIFO · estilos =====================
    Mismo estilo que iHealthPanel e iTraidingPanel: verde de marca, tarjetas redondeadas sin borde, botones de pastilla y menú flotante en el móvil.
-   Pensado para daltonismo: ganar es azul y perder naranja (nunca verde contra rojo), y siempre con signo, flecha o texto.
-   Las tarjetas y avisos solo llevan color cuando significa algo. El verde es solo la marca: menú, botones y enlaces. */
+   Mismos colores vivos que iTraidingPanel: verde = ganas o compras, rojo = pierdes o vendes, amarillo = aviso, azul = información.
+   Los rellenos --f-* son iguales en claro y en oscuro: el verde es claro con letra oscura y el rojo, oscuro con letra blanca,
+   y siempre van con signo, flecha o palabra (apto para daltonismo). El verde azulado (--accent) es la marca: menú, botones y enlaces. */
 :root {
   --font: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --radius: 24px;
   --radius-s: 14px;
   --sidebar: 232px;
   --sol: #ffcf3f;
+  --f-pos: #22c55e; --s-pos: #04210f; --f-neg: #d42020; --s-neg: #fff; --f-neutral: #facc15; --s-neutral: #2b2000;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -22,20 +24,21 @@
   --text: #edf6f1;
   --muted: #a0b3aa;
   --faint: #91a59b;
-  --pos: #7cc0ff; --t-pos: #16304b;
-  --neg: #ffa04d; --t-neg: #43290f;
-  --bar-pos: #3d95ea;
-  --warn: #ffc370;
+  --pos: #2fd36c; --t-pos: #11351f;
+  --neg: #ff6b6b; --t-neg: #401a1c;
+  --bar-pos: #22c55e;
+  --warn: #facc15;
+  --info: #6aa8ff; --t-info: #172c42;
   --accent: #58dcae;
   --on: #06231a;
   --series-1: #1fa97f;
   --series-2: #9887ef;
-  --series-neg: #e07b1f;
+  --series-neg: #ef4444;
   --g-fija: #7ff0e0; --g-var: #2b8cee; --g-oro: #ffa31a; --g-cripto: #dd3c7f;
   --g-on-a: #06120d; --g-on-b: #06120d;
   --grid: #26352e;
   --axis: #4a5f55;
-  --c-ambar: #ffc370; --t-ambar: #35291a;
+  --c-ambar: #facc15; --t-ambar: #2f280d;
   --t-verde: #1a3324;
   --shadow: 0 0 #0000;
   --shadow-up: 0 10px 34px #0009;
@@ -54,20 +57,21 @@
   --text: #11241d;
   --muted: #56665f;
   --faint: #5f7068;
-  --pos: #0b5cad; --t-pos: #dcebfc;
-  --neg: #b34700; --t-neg: #ffe6cc;
-  --bar-pos: #1f6fd6;
-  --warn: #9a5300;
+  --pos: #0d7434; --t-pos: #d6f7e1;
+  --neg: #c81e1e; --t-neg: #ffe1e1;
+  --bar-pos: #16a34a;
+  --warn: #755200;
+  --info: #1f5fd0; --t-info: #e0eefc;
   --accent: #00755a;
   --on: #ffffff;
   --series-1: #00845f;
   --series-2: #7b5cf0;
-  --series-neg: #d9660a;
+  --series-neg: #dc2626;
   --g-fija: #00664d; --g-var: #1a73d9; --g-oro: #c08600; --g-cripto: #5a1470;
   --g-on-a: #fff; --g-on-b: #11241d;
   --grid: #e3eae6;
   --axis: #b9c7bf;
-  --c-ambar: #8f4d00; --t-ambar: #fff0d6;
+  --c-ambar: #755200; --t-ambar: #fff3c2;
   --t-verde: #dff5e4;
   --shadow: 0 1px 2px #11241d0a, 0 8px 24px #11241d0d;
   --shadow-up: 0 10px 34px #0b1f1833;
@@ -158,7 +162,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
 .btn.primary { background: var(--accent); color: var(--on); }
 .btn.ghost { background: var(--surface); box-shadow: var(--shadow); } :is(.card, .modal, .lock) .btn.ghost { background: var(--surface-2); box-shadow: none; }
 .btn.danger { color: var(--neg); }
-.btn.danger:not(.ghost) { background: var(--neg); color: var(--on); }
+.btn.danger:not(.ghost) { background: var(--f-neg); color: var(--s-neg); }
 .btn.sm { padding: 8px 13px; font-size: 13px; }
 .btn.block { width: 100%; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -205,14 +209,18 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
 .cards { display: grid; gap: 16px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 16px; }
 .kpi { background: var(--surface); border-radius: var(--radius); padding: 18px 20px; position: relative; overflow: hidden; }
-/* La tarjeta principal: verde con degradado y texto claro. Cambia los colores aquí dentro para que ganar y perder se lean encima. */
-.kpi.hero { background: var(--hero); color: #fff; box-shadow: none; --text: #fff; --muted: #ffffffe0; --faint: #ffffffc7; --border: #ffffff38; --pos: #bfe0ff; --neg: #ffc46b; --accent: var(--sol); }
+/* La tarjeta principal: verde con degradado y texto claro. Encima, ganar y perder van en blanco dentro de su casilla de color. */
+.kpi.hero { background: var(--hero); color: #fff; box-shadow: none; --text: #fff; --muted: #ffffffe0; --faint: #ffffffc7; --border: #ffffff38; --pos: #fff; --neg: #fff; --accent: var(--sol); }
+.kpi.hero .delta:is(.pos, .neg) { display: inline-block; margin-top: 7px; padding: 3px 11px; border-radius: 13px; font-weight: 700; }
+.kpi.hero .delta.pos, .kpi.hero .up .day-ic { background: var(--f-pos); color: var(--s-pos); } .kpi.hero .delta.neg, .kpi.hero .down .day-ic { background: var(--f-neg); color: var(--s-neg); }
 .kpi:not(.hero) { box-shadow: var(--shadow); }
 .modal .kpi:not(.hero) { background: var(--surface-2); box-shadow: none; }
-/* Azul para lo ganado y naranja para lo perdido, con su flecha */
+/* Verde para lo ganado y rojo para lo perdido, con su flecha */
 .kpi:not(.hero):has(.val.pos) { background: var(--t-pos); box-shadow: none; } .kpi:not(.hero):has(.val.neg) { background: var(--t-neg); box-shadow: none; }
 :is(.val, .gains-total).pos::before, :is(.val, .gains-total).neg::before { content: "▲" / ""; display: inline-block; margin-right: .3em; font-size: .6em; letter-spacing: 0; vertical-align: .22em; }
 :is(.val, .gains-total).neg::before { content: "▼" / ""; }
+/* En las tablas, la flecha va con el porcentaje */
+:is(td, th).num.pos > .small::before { content: "▲ " / ""; font-size: .75em; } :is(td, th).num.neg > .small::before { content: "▼ " / ""; font-size: .75em; }
 .kpi:not(.hero) { --muted: color-mix(in srgb, var(--text) 78%, transparent); }
 .kpi .lbl { color: var(--muted); font-size: 13px; font-weight: 500; }
 .kpi .val { font-size: 25px; font-weight: 700; letter-spacing: -.035em; line-height: 1.25; margin-top: 4px; white-space: nowrap; }
@@ -235,20 +243,21 @@ tr.closed td { opacity: .6; }
 .tk-name { font-weight: 600; }
 .tk-sub { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
-.pill.buy { background: var(--t-pos); color: var(--pos); }
-.pill.sell { background: var(--t-neg); color: var(--neg); }
-.pill.dividend { background: none; color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pill.buy { background: var(--f-pos); color: var(--s-pos); }
+.pill.sell { background: var(--f-neg); color: var(--s-neg); }
+.pill.on { background: var(--t-pos); color: var(--pos); }
+.pill.dividend { background: var(--t-info); color: var(--info); }
 .pill.split, .pill.transfer { background: var(--surface-2); color: var(--text); }
 .pill.adjust { background: var(--surface-2); color: var(--muted); }
 .pill.sig-2 { background: var(--t-pos); color: var(--pos); }
 .pill.sig-3 { background: var(--t-pos); color: var(--pos); box-shadow: inset 0 0 0 1.5px var(--pos); }
-.pill.sig-4 { background: var(--pos); color: var(--surface); }
-.pill.sig-over { background: var(--t-neg); color: var(--neg); }
+.pill.sig-4 { background: var(--f-pos); color: var(--s-pos); }
+.pill.sig-over { background: var(--f-neutral); color: var(--s-neutral); }
 .sig-row { display: grid; grid-template-columns: 130px 96px 1fr auto; align-items: center; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .sig-row:first-child { border-top: none; } .sig-row .pill { justify-self: start; } .sig-tk { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sig-eur { text-align: right; white-space: nowrap; }
 .sig-sum { margin: 10px 0 0; } .sig-help { margin-top: 12px; font-size: 13px; } .sig-help ul { margin: 8px 0 0; padding-left: 18px; } .sig-help li { margin-top: 5px; }
 @media (max-width: 560px) { .sig-row { grid-template-columns: 1fr auto; } .sig-row .pill { justify-self: end; } }
-.pill.warn { background: var(--t-ambar); color: var(--c-ambar); }
+.pill.warn { background: var(--f-neutral); color: var(--s-neutral); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .toolbar input:not([type=checkbox]), .toolbar select { width: auto; min-width: 150px; }
 .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
@@ -284,9 +293,9 @@ tr.closed td { opacity: .6; }
 .alerts { display: flex; flex-direction: column; gap: 8px; }
 .alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 18px; background: var(--surface-2); font-size: 13px; }
 .alert .ico { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
-.alert.warn { background: var(--t-ambar); } .alert.warn .ico { background: color-mix(in srgb, var(--warn) 25%, transparent); color: var(--c-ambar); }
+.alert.warn { background: var(--t-ambar); } .alert.warn .ico { background: var(--f-neutral); color: var(--s-neutral); }
 .alert.info .ico { background: var(--surface-3); color: var(--text); }
-.alert.ok { background: var(--t-pos); } .alert.ok .ico { background: color-mix(in srgb, var(--pos) 25%, transparent); color: var(--pos); }
+.alert.ok { background: var(--t-pos); } .alert.ok .ico { background: var(--f-pos); color: var(--s-pos); }
 
 /* ---------- Fiscal ---------- */
 .tax-lines { display: flex; flex-direction: column; }
@@ -303,6 +312,7 @@ tr.closed td { opacity: .6; }
 .day { --c: var(--muted); display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 14px 10px 10px; border-radius: 18px; font-variant-numeric: tabular-nums; background: var(--surface-2); }
 .day.up { --c: var(--pos); background: var(--t-pos); } .day.down { --c: var(--neg); background: var(--t-neg); }
 .day-ic { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 12px; color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent); }
+.day.up .day-ic { background: var(--f-pos); color: var(--s-pos); } .day.down .day-ic { background: var(--f-neg); color: var(--s-neg); }
 .day-when { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.25; } .day-when small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 .day-num { text-align: right; line-height: 1.25; color: var(--c); white-space: nowrap; } .day-num b { display: block; font-size: 16px; letter-spacing: -.01em; } .day-num span { font-size: 12px; }
 .day-total { --c: var(--muted); display: flex; align-items: flex-start; gap: 9px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
@@ -336,7 +346,7 @@ tr.closed td { opacity: .6; }
 /* ---------- Toasts ---------- */
 .toasts { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 200; }
 .toast { background: var(--text); color: var(--bg); font-weight: 600; padding: 12px 20px; border-radius: 24px; box-shadow: var(--shadow-up); animation: fade .2s; max-width: 380px; }
-.toast.err { background: var(--neg); color: var(--on); }
+.toast.err { background: var(--f-neg); color: var(--s-neg); }
 
 /* ---------- Privacidad ---------- */
 .privacy .money { filter: blur(7px); transition: filter .2s; }
@@ -390,8 +400,8 @@ tr.closed td { opacity: .6; }
 .sync-dot { align-self: center; margin-right: 4px; }
 /* Cada estado tiene su forma, no solo su color: aro = sin conectar, aro que late = guardando, círculo con ✓ = guardada, cuadrado con ! = problema */
 .sync-dot, .sync-badge .dot { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--faint); font-size: 11px; font-weight: 800; line-height: 1; }
-:is(.sync-dot, .sync-badge).ok { --s: var(--pos); } :is(.sync-dot, .sync-badge).err { --s: var(--neg); }
-.sync-dot:is(.ok, .err), .sync-badge:is(.ok, .err) .dot { background: var(--s); border-color: var(--s); color: var(--surface); }
+:is(.sync-dot, .sync-badge).ok { --s: var(--f-pos); --si: var(--s-pos); } :is(.sync-dot, .sync-badge).err { --s: var(--f-neg); --si: var(--s-neg); }
+.sync-dot:is(.ok, .err), .sync-badge:is(.ok, .err) .dot { background: var(--s); border-color: var(--s); color: var(--si); }
 .sync-dot.ok::before, .sync-badge.ok .dot::before { content: ""; width: 3px; height: 6px; margin-top: -2px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .sync-dot.err, .sync-badge.err .dot { display: grid; border-radius: 4px; } .sync-dot.err::before, .sync-badge.err .dot::before { content: "!"; }
 .sync-dot.busy, .sync-badge.busy .dot { border-color: var(--text); animation: beat 1s ease-in-out infinite alternate; } @keyframes beat { to { opacity: .35; } }
@@ -467,8 +477,8 @@ details[open]:not(.broker-group) > summary::after { transform: translateY(3px) r
 .warn-text { color: var(--warn); }
 .buy-dates { white-space: nowrap; }
 @media print {
-  :root[data-theme="dark"], :root[data-theme="light"] { color-scheme: light; --bg: #fff; --hero: #fff; --t-verde: #fff; --t-ambar: #fff; --accent: #00755a; --lift: #fff; --grid: #ddd; --axis: #bbb; --c-ambar: #8f4d00; --t-pos: #fff; --t-neg: #fff; --surface: #fff; --surface-2: #f4f4f6; --surface-3: #eee; --border: #ddd; --border-strong: #bbb; --text: #111; --muted: #444; --faint: #666; --pos: #0b5cad; --neg: #b34700; --warn: #7a5200; --shadow: none; }
-  .kpi.hero { color: #111; --text: #111; --muted: #444; --faint: #666; --border: #ddd; --pos: #0b5cad; --neg: #b34700; }
+  :root[data-theme="dark"], :root[data-theme="light"] { color-scheme: light; --bg: #fff; --hero: #fff; --t-verde: #fff; --t-ambar: #fff; --accent: #00755a; --lift: #fff; --grid: #ddd; --axis: #bbb; --c-ambar: #755200; --t-pos: #fff; --t-neg: #fff; --surface: #fff; --surface-2: #f4f4f6; --surface-3: #eee; --border: #ddd; --border-strong: #bbb; --text: #111; --muted: #444; --faint: #666; --pos: #0d7434; --neg: #c81e1e; --warn: #755200; --info: #1f5fd0; --t-info: #fff; --f-pos: #fff; --s-pos: #0d7434; --f-neg: #fff; --s-neg: #c81e1e; --f-neutral: #fff; --s-neutral: #755200; --shadow: none; }
+  .kpi.hero { color: #111; --text: #111; --muted: #444; --faint: #666; --border: #ddd; --pos: #0d7434; --neg: #c81e1e; }
   .main { padding: 0; }
   .topbar { display: none !important; }
   .privacy .money { filter: none; }

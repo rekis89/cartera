@@ -47,7 +47,7 @@
     return v.toLocaleString('es-ES', { maximumFractionDigits: 0 }) + ' €';
   };
 
-  /** Barras verticales con polaridad (positivo azul / negativo rojo), una por categoría. */
+  /** Barras verticales con polaridad (positivo verde / negativo rojo), una por categoría. */
   function bars(container, data, opts) {
     opts = opts || {};
     container.innerHTML = '';
