@@ -23,6 +23,24 @@
     return { indice: 'a-vwce', nombre: 'Vanguard FTSE All-World', dias, series };
   };
 
+  /** Cuenta común inventada: dos años de recibos, compras y transferencias, siempre iguales. */
+  function demoGastos() {
+    const tx = [], pad = (n) => String(n).padStart(2, '0'); let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, eur = (a, b) => -Math.round((a + rnd() * (b - a)) * 100) / 100;
+    const shops = [['MERCADONA CENTRO', 38, 95, 5], ['LIDL', 12, 48, 3], ['EROSKI CITY', 4, 28, 4], ['REPSOL', 38, 62, 2], ['AMAZON* 1A2B3C', 9, 60, 2], ['PANADERIA LA ESPIGA', 1.2, 6, 4], ['BAR LA PLAZA', 6, 24, 3], ['GLOVO 01ENE ABC', 18, 38, 1], ['RESTAURANTE EL PUERTO', 32, 78, 1], ['FARMACIA LOPEZ', 4, 26, 1], ['ZARA', 18, 70, 1], ['PARKING CENTRO', 1.5, 6, 2], ['ZXCV 4412', 8, 22, 1]];
+    for (const y of [2025, 2026]) for (let m = 1; m <= 12; m++) {
+      const d = (n) => `${y}-${pad(m)}-${pad(n)}`, up = y === 2026 ? 1.12 : 1; let card = 0;
+      for (const [name, a, b, n] of shops) for (let i = 0; i < n; i++) { const v = eur(a * up, b * up), day = 1 + Math.floor(rnd() * (y === 2026 && m === 12 ? 19 : 27)); tx.push([d(day), 't', name, v, null]); card += v; }
+      if (m === 8) tx.push([d(4), 't', 'HOTEL MIRAMAR', eur(420, 640), null]);
+      tx.push([d(1), 'c', 'TRANSF. DE: ANA RUIZ SANZ', 900, null], [d(2), 'c', 'TRANSF. DE: LUIS SOTO GIL', 900 + (m % 3 ? 0 : 150), null], [d(3), 'c', 'PRESTAMO 0000000000', -412.5, null], [d(5), 'c', 'RBO COMUNIDAD DE PROPIETARIOS', -68, null],
+        [d(8), 'c', 'RBO ENDESA ENERGIA', eur(48 * up, 76 * up), null], [d(9), 'c', 'RBO MOVISTAR', y === 2026 ? -44.9 : -38.9, null], [d(12), 'c', 'RECIBO VISA 0000000', Math.round(card * 100) / 100, null], [d(11), 't', 'NETFLIX.COM', -13.99, null]);
+      if (m === 3) tx.push([d(15), 'c', 'RBO MAPFRE SEGUROS', y === 2026 ? -342 : -298, null]);
+    }
+    tx.sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+    let bal = 1840.2; for (const t of tx) if (t[1] === 'c') { t[4] = Math.round(bal * 100) / 100; bal -= t[3]; }
+    return { tx, rules: [], cats: [] };
+  }
+
   root.demoState = function () {
     const assets = [
       { id: 'a-san', ticker: 'SAN', name: 'Banco Santander', isin: 'ES0113900J37', type: 'Acción', currency: 'EUR', price: 4.45, sector: 'Banca' },
@@ -72,7 +90,7 @@
     const money = [snap('2026-06-30', 1850, 9200, 0, 21400), snap('2026-07-31', 2310, 9700, 0, 21950), snap('2026-08-31', 1420, 7900, 3000, 22300),
       snap('2026-09-30', 1980, 8400, 3000, 21800), snap('2026-10-31', 2140, 8900, 3000, 22900), snap('2026-11-30', 2405, 9600, 3000, 23650)];
     return {
-      version: 1, assets, ops, money,
+      version: 1, assets, ops, money, gastos: demoGastos(),
       settings: { theme: 'dark', washRule: true, autoLockMin: 15, fxRates: { USD: 1.17 }, fxDate: '2026-12-19', github: {} },
     };
   };

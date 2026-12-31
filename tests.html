@@ -16,15 +16,17 @@
 <script src="js/fifo.js"></script>
 <script src="js/csv.js"></script>
 <script src="js/money.js"></script>
+<script src="js/pdftext.js"></script>
+<script src="js/gastos.js"></script>
 <script src="js/evolution.js"></script>
 <script src="js/plan.js"></script>
 <script>
 (function () {
   const list = document.getElementById('list');
-  let pass = 0, fail = 0;
+  let pass = 0, fail = 0; const waiting = [];
   const close = (a, b, tol = 0.01) => Math.abs(a - b) <= tol;
   function t(name, fn) {
-    try { fn(); pass++; list.insertAdjacentHTML('beforeend', `<li class="ok">✔ ${name}</li>`); }
+    try { const r = fn(); if (r && r.then) { waiting.push(r.then(() => { pass++; list.insertAdjacentHTML('beforeend', `<li class="ok">✔ ${name}</li>`); }, (e) => { fail++; list.insertAdjacentHTML('beforeend', `<li class="ko">✘ ${name}: <code>${e.message}</code></li>`); })); return; } pass++; list.insertAdjacentHTML('beforeend', `<li class="ok">✔ ${name}</li>`); }
     catch (e) { fail++; list.insertAdjacentHTML('beforeend', `<li class="ko">✘ ${name}: <code>${e.message}</code></li>`); }
   }
   function eq(a, b, msg) { if (!close(a, b)) throw new Error(`${msg || ''} esperado ${b}, obtenido ${a}`); }
@@ -407,6 +409,52 @@
     eq(m(81, 'ETF', 'mid'), 1); eq(m(60, 'ETF', 'mid'), 4); eq(m(71, 'Cripto', 'wild'), 1); eq(m(20, 'Cripto', 'wild'), 2); eq(m(50, 'Acción', 'mid'), 2);
     if (!Plan.tooHeavy(46, 0) || !Plan.tooHeavy(95, 90) || Plan.tooHeavy(94.9, 90) || !Plan.tooHeavy(6.3, 5) || Plan.tooHeavy(5.9, 5) || Plan.tooHeavy(0.5, 0)) throw new Error('peso');
   });
+  /* ---- Gastos: todo inventado ---- */
+  const TARJ = 'Cantidades expresadas en euros;Fecha;Establecimiento;Tipo;Importe\n;10/02/2026;MERCADONA NORTE;Compra;-50\n;10/02/2026;MERCADONA NORTE;Compra;-50\n;09/02/2026;ZARA ESPA#A, S.A.;Devolución;20\n;08/02/2026;ZARA ESPA#A, S.A.;Compra;-60\n;03/01/2026;TIENDA RARA 33;Compra;-1.010,5';
+  const CTA = 'Fecha;Concepto;Importe;Saldo\n05/03/2026;RECIBO VISA 123;-140;900\n04/03/2026;TRAF. DE: ANA RUIZ SANZ;500;1040\n04/02/2026;TRAF. DE: ANA RUIZ SANZ;500;540\n04/01/2026;TRAF. DE: ANA RUIZ SANZ;500;40\n03/01/2026;RBO VODAFONE SERVICIOS, S.L.U.;-40;-460\n02/01/2026;RECIBO VISA 123;-420;-420';
+  const gastos = () => { const a = Gastos.fromCsv(TARJ), b = Gastos.fromCsv(CTA); return Gastos.merge(Gastos.merge([], a.tx).tx, b.tx).tx; };
+  const ok = (c, msg) => { if (!c) throw new Error(msg); };
+  t('Gastos: lee la tarjeta y la cuenta, y el saldo encadena', () => {
+    const a = Gastos.fromCsv(TARJ), b = Gastos.fromCsv(CTA);
+    ok(a.src === 't' && b.src === 'c', 'origen'); eq(a.tx.length, 5); eq(a.tx[4][3], -1010.5); eq(b.tx.length, 6); eq(Gastos.chain(b.tx).bad, 0); eq(Gastos.chain(b.tx).n, 5);
+    ok(Gastos.fromCsv('a;b\n1;2') === null, 'otro fichero');
+  });
+  t('Gastos: añadir dos veces no repite, y dos compras iguales el mismo día se conservan', () => {
+    const tx = gastos(); eq(tx.length, 11); eq(Gastos.merge(tx, Gastos.fromCsv(TARJ).tx).added, 0); eq(Gastos.merge(tx, Gastos.fromCsv(CTA).tx).added, 0);
+    eq(Gastos.merge(tx, [['2026-02-10', 't', 'MERCADONA NORTE', -50, null], ['2026-02-10', 't', 'MERCADONA NORTE', -50, null], ['2026-02-10', 't', 'MERCADONA NORTE', -50, null]]).added, 1);
+  });
+  t('Gastos: el recibo de la tarjeta no se cuenta dos veces y la devolución resta', () => {
+    const m = Gastos.build({ tx: gastos() }), s = Gastos.summary(m, Gastos.yearPeriod(m, 2026)), c = (id) => (s.cats.find((x) => x.key === id) || { total: 0 }).total;
+    eq(c('super'), 100); eq(c('ropa'), 40); eq(c('otros'), 1010.5); eq(c('telefono'), 40); eq(c('tarjeta'), 420, 'mes sin detalle'); eq(s.total, 1610.5); eq(s.income, 1500); ok(s.people[0].who === 'Ana', s.people[0].who);
+    eq(Gastos.byMonth(m, Gastos.yearPeriod(m, 2026)).reduce((t, x) => t + x.total, 0), 1610.5, 'los meses suman el año');
+  });
+  t('Gastos: lo cobrado y devuelto entero no cuenta como compra', () => {
+    const m = Gastos.build({ tx: [['2026-02-02', 't', 'PETROPRIX', 120, null], ['2026-02-02', 't', 'PETROPRIX', -120, null], ['2026-02-02', 't', 'PETROPRIX', -48.3, null], ['2026-01-02', 't', 'PETROPRIX', -120, null]] }), s = Gastos.summary(m, Gastos.yearPeriod(m, 2026));
+    eq(s.total, 168.3); eq(s.shops[0].n, 2); eq(m.list.filter((x) => x.off).length, 2); ok(!m.list[3].off, 'la de enero se queda');
+  });
+  t('Gastos: lista de categorías propia, con nombre, y cambio de uno solo', () => {
+    const r = Gastos.fromRules('Texto;Categoría;Nombre\nTIENDA RARA;Niños;La rara'); eq(r.rules.length, 1);
+    const tx = gastos(); let m = Gastos.build({ tx, rules: [['TIENDA RARA', 'ninos', 'La rara']] }), x = m.list.find((y) => y.shop === 'La rara');
+    ok(x && x.cat === 'ninos', 'regla'); ok(Gastos.build({ tx, rules: [['RARA 3', 'ninos'], ['ARA', 'ocio']] }).list.find((y) => /RARA/.test(y.concept)).cat === 'ninos', 'solo desde el principio de una palabra');
+    m = Gastos.build({ tx: tx.map((y) => (/RARA/.test(y[2]) ? [...y, 'mia'] : y)), cats: [{ id: 'mia', name: 'Capricho' }] }); ok(m.list.find((y) => y.cat === 'mia'), 'a mano');
+  });
+  t('Gastos: preguntas', () => {
+    const m = Gastos.build({ tx: gastos() }), q = (s) => Gastos.ask(s, m, '2026-03-20');
+    eq(q('¿Cuánto gastamos en Mercadona este año?').total, 100); eq(q('cuantas veces hemos ido a mercadona').n, 2); eq(q('cuanto gastamos en ropa en febrero').total, 40); eq(q('¿cuánto en enero?').total, 1470.5);
+    ok(q('en que gastamos mas').rows[0].key === 'otros', 'ranking'); ok(q('cuanto ha puesto Ana').people[0].total === 1500, 'aportado'); ok(q('cuanto gastamos en helicopteros').kind === 'desconocido', 'no se inventa nada');
+    ok(q('que mes gastamos mas').kind === 'meses' && q('que domiciliaciones tenemos').items[0].name === 'Vodafone' && q('gasto mas grande').list[0].spent === 1010.5 && q('como podemos ahorrar').kind === 'consejos', 'tipos');
+    const g = Gastos.build({ tx: [['2026-02-02', 't', 'REPSOL 33', -60, null], ['2025-05-01', 'c', 'Gasolina', -53, null], ['2026-02-03', 't', 'MEDIA MARKT ONLINE', -90, null]] }), h = (s) => Gastos.ask(s, g, '2026-03-20');
+    eq(h('cuanto gastamos en gasolina en 2026').total, 60, 'un bizum llamado Gasolina no tapa la categoría'); eq(h('cuanto en mediamarkt').total, 90); eq(h('cuanto en media markt').total, 90);
+    const c = q('gastamos este mes mas que en febrero'); ok(c.kind === 'comparar' && c.a.period.from === '2026-03-01' && c.b.period.from === '2026-02-01', 'comparar'); eq(q('saldo de la cuenta').balance.amount, 900);
+  });
+  t('Gastos: PDF de la cuenta, con una fila partida entre dos páginas', async () => {
+    const row = (y, d, c, a, b) => [[45, d], [159, c], [420, a], [490, b]].map(([x, s]) => `BT 1 0 0 1 ${x} ${y} Tm /F1 12 Tf (${s}) Tj ET`).join('\n'), head = row(780, 'Fecha', 'Concepto', 'Importe', 'Saldo');
+    const pages = [head + '\n' + row(740, '05/03/2026', 'RBO AGUA', '-30,00', '1.070,00'), head + '\nBT 1 0 0 1 45 750 Tm /F1 12 Tf (Valor ) Tj ET\nBT 1 0 0 1 75 750 Tm /F1 12 Tf (04/03/2026) Tj ET\n' + row(700, '01/03/2026', 'Regalo \\(cumple\\)', '1.100,00', '1.100,00')];
+    const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 2 >>\nendobj\n' + pages.map((p, i) => `${i + 2} 0 obj\n<< /Type /Page /Parent 1 0 R /Contents ${i + 4} 0 R /Resources << /Font << /F1 9 0 R >> >> >>\nendobj\n${i + 4} 0 obj\n<< /Length ${p.length} >>\nstream\n${p}\nendstream\nendobj\n`).join('') + '9 0 obj\n<< /Type /Font /Subtype /Type1 >>\nendobj\n%%EOF';
+    const r = Gastos.fromPdf(await PdfText.read(new TextEncoder().encode(pdf).buffer));
+    eq(r.tx.length, 2); eq(r.tx[0][3], -30); eq(r.tx[1][4], 1100); ok(r.tx[1][2] === 'Regalo (cumple)', r.tx[1][2]); eq(Gastos.chain(r.tx).bad, 0);
+  });
+
   t('CSV: números en formato español e inglés', () => {
     eq(CSV.parseNum('1.234,56'), 1234.56); eq(CSV.parseNum('1,234.56'), 1234.56);
     eq(CSV.parseNum('12,5'), 12.5); eq(CSV.parseNum('-3 €'), -3); eq(CSV.parseNum('1.000', true), 1000);
@@ -423,10 +471,12 @@
     eq(r.items[0].qty, 1000, 'mil acciones'); eq(r.items[0].price, 4.1); eq(r.items[0].fee, 3.5); eq(r.items[1].fx, 1.089);
   });
 
+  Promise.all(waiting).then(() => {
   document.getElementById('summary').innerHTML =
     `<b class="${fail ? 'ko' : 'ok'}">${pass} correctos, ${fail} fallidos</b>`;
   document.title = (fail ? '✘ ' : '✔ ') + document.title;
   window.__TESTS__ = { pass, fail };
+  });
 })();
 </script>
 </body>

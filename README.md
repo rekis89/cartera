@@ -12,6 +12,7 @@ Es una web estática: sin servidor, sin base de datos, sin cuotas. Tus datos se 
 - **Divisas**: cada operación guarda su tipo de cambio; el botón **BCE** trae el tipo oficial de esa fecha (gratis, sin clave).
 - **Simulador de venta** (Posiciones → «Simular una venta», o en la ficha de cada activo): cuánto cobrarías y ganarías, cómo cambia la Renta, las pérdidas guardadas que gastas o sumas, la regla de los dos meses, de qué compras sale (FIFO) y qué pasaría esperando al año siguiente. No guarda nada (`FIFO.trySale`).
 - **Splits / contrasplits**, comisiones e impuestos (Tasa Tobin, FTT…) que suman al coste o restan de la venta.
+- **Gastos de la cuenta común**: carga los movimientos del banco, mira en qué se va el dinero y pregunta lo que quieras.
 - **Lista de seguimiento** con precio objetivo y notas para valores que aún no tienes.
 - **Importar CSV** desde tu Excel (entiende cabeceras en español, coma decimal y fechas dd/mm/aaaa). Si falta el tipo de cambio, lo rellena con el del BCE.
 - Modo privado (difumina importes), tema claro/oscuro, funciona en el móvil, bloqueo automático.
@@ -112,6 +113,17 @@ En Operaciones, «Cuentas de fondeo» guarda los pagos de empresas de trading, l
 ## Money: tu dinero mes a mes
 
 Cada apunte es una foto de cuánto dinero tienes en cada banco en una fecha. «Añadir mes» trae las cuentas del último apunte para que solo cambies los importes. Se ve el total, el cambio desde el apunte anterior, lo disponible y lo invertido, y los intereses estimados de un año (TIN × meses / 12, menos el 19 % de retención). La rentabilidad esperada de las filas de tipo «Inversión» se cuenta aparte, porque no está asegurada. «Traer de Excel» lee una tabla pegada o un CSV con las columnas Banco, Fecha, Tipo, Estado, TIN, Meses y Dinero. Va cifrado con el resto de la cartera y no afecta a Fiscalidad.
+
+## Gastos: la cuenta común
+
+En Gastos cargas los movimientos que descargas del banco y la web los clasifica: en qué se va, dónde, mes a mes, domiciliaciones, quién pone el dinero e ideas de ahorro.
+
+- **Añadir ficheros** admite varios a la vez: movimientos de la cuenta (PDF o CSV), de la tarjeta (CSV) y tu lista de categorías (CSV con `Texto;Categoría;Nombre`). Lo que ya esté no se repite, aunque las fechas se pisen. El PDF se lee en tu navegador (`js/pdftext.js`), no se sube a ningún sitio.
+- **El recibo mensual de la tarjeta no se suma** si tienes sus compras: es el mismo dinero. Los recibos anteriores al primer movimiento de la tarjeta salen como «Tarjeta sin detalle».
+- Las devoluciones restan. Lo cobrado y devuelto entero en 60 días se anula solo. La compra de una vivienda y el dinero que entra y sale con el mismo concepto van aparte, sin contar como gasto.
+- **Preguntas**: el buscador entiende tiendas, categorías, meses, años y comparaciones con reglas fijas (`Gastos.ask`). No es una inteligencia artificial, funciona sin conexión y, si no entiende algo, lo dice.
+- Pulsa un movimiento para cambiar su categoría, solo en ese o en todos los de la misma tienda. En «Categorías» puedes crear las tuyas y clasificar de golpe lo que quede suelto. La lista de movimientos se descarga en CSV.
+- Los movimientos se guardan con el resto de la cartera, cifrados, y entran en la copia de seguridad.
 
 ## Pesos deseados
 

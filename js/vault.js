@@ -121,6 +121,11 @@
       if (r.status === 404) return null;
       if (!r.ok) throw await GitHub.fail(r);
       const j = await r.json();
+      if (!j.content) { // más de 1 MB: GitHub no manda el contenido aquí y hay que pedirlo aparte
+        const big = await fetch(this.url(cfg) + (cfg.branch ? `?ref=${encodeURIComponent(cfg.branch)}` : ''), { headers: { ...this.headers(cfg), Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+        if (!big.ok) throw await GitHub.fail(big);
+        return { sha: j.sha, vault: await big.json() };
+      }
       const text = td.decode(unb64(j.content.replace(/\n/g, '')));
       return { sha: j.sha, vault: JSON.parse(text) };
     },
