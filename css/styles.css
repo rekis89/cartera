@@ -675,6 +675,10 @@ details[open]:not(.broker-group) > summary::after { transform: translateY(3px) r
 .g-list { list-style: none; margin: 0; padding: 0; } .g-list li + li { border-top: 1px solid var(--border); }
 .g-list button { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 10px 6px; border: none; border-radius: 12px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; } .g-list button:hover { background: var(--surface-2); }
 .g-list .g-what > * { display: block; max-width: none; } .g-list .g-what b { font-weight: 600; overflow-wrap: anywhere; } .g-list .num { font-weight: 650; white-space: nowrap; } .g-list .num.pos { color: var(--pos); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.g-top { margin-bottom: 12px; } .g-scopes button { min-width: 96px; }
+.g-from { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 260px); align-items: center; gap: 10px; margin-top: 10px; font-weight: 600; } .g-from select, .g-from input { width: 100%; }
+.g-bank { border: none; margin: 0; padding: 14px 16px; border-radius: 18px; background: var(--surface-2); display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; } .g-bank p { grid-column: 1 / -1; margin: 0; } #gBanks .g-bank { margin: 6px 0; }
 #gMoves { scroll-margin-top: 90px; } #gMoves .toolbar select { max-width: 260px; }
 .g-table .tk-sub { max-width: none; } .g-table .num .tk-sub { text-align: right; }
 .g-scope { border: none; margin: 0; padding: 0; display: grid; gap: 8px; } .g-scope legend { padding: 0 0 6px; } .g-scope .check { color: var(--text); }
@@ -682,6 +686,7 @@ details[open]:not(.broker-group) > summary::after { transform: translateY(3px) r
 @media (max-width: 640px) {
   .hide-s { display: none; } .g-chips { flex-wrap: nowrap; overflow-x: auto; margin: 12px -18px 0; padding: 2px 18px; scrollbar-width: none; } .g-chip { flex: none; }
   .g-ask-row .btn { padding-left: 14px; padding-right: 14px; } .g-answer { padding: 14px; } .g-answer .g-say { font-size: 16.5px; } .g-mini li { gap: 8px; grid-template-columns: minmax(0, 1fr) auto 88px; } .g-mini li:has(> .muted:first-child) { grid-template-columns: 78px minmax(0, 1fr) 82px; }
+  .g-scopes { display: flex; width: 100%; } .g-scopes button { flex: 1; min-width: 0; } .g-top .grow { display: none; } .g-from, .g-bank { grid-template-columns: minmax(0, 1fr); gap: 5px; } .g-bank { gap: 10px; }
   .g-tip { align-items: flex-start; flex-direction: column; gap: 6px; } .g-save { display: flex; align-items: baseline; gap: 6px; padding: 6px 12px; } .g-save b { font-size: 15px; }
   .g-list button { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; } .g-list .g-date { grid-column: 1 / -1; } .g-sort-row { grid-template-columns: 1fr; gap: 6px; }
 }

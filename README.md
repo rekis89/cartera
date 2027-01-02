@@ -114,11 +114,13 @@ En Operaciones, «Cuentas de fondeo» guarda los pagos de empresas de trading, l
 
 Cada apunte es una foto de cuánto dinero tienes en cada banco en una fecha. «Añadir mes» trae las cuentas del último apunte para que solo cambies los importes. Se ve el total, el cambio desde el apunte anterior, lo disponible y lo invertido, y los intereses estimados de un año (TIN × meses / 12, menos el 19 % de retención). La rentabilidad esperada de las filas de tipo «Inversión» se cuenta aparte, porque no está asegurada. «Traer de Excel» lee una tabla pegada o un CSV con las columnas Banco, Fecha, Tipo, Estado, TIN, Meses y Dinero. Va cifrado con el resto de la cartera y no afecta a Fiscalidad.
 
-## Gastos: la cuenta común
+## Gastos: la cuenta común y tus bancos
 
 En Gastos cargas los movimientos que descargas del banco y la web los clasifica: en qué se va, dónde, mes a mes, domiciliaciones, quién pone el dinero e ideas de ahorro.
 
 - **Añadir ficheros** admite varios a la vez: movimientos de la cuenta (PDF o CSV), de la tarjeta (CSV) y tu lista de categorías (CSV con `Texto;Categoría;Nombre`). Lo que ya esté no se repite, aunque las fechas se pisen. El PDF se lee en tu navegador (`js/pdftext.js`), no se sube a ningún sitio.
+- **Cada movimiento es de un banco**, y cada banco es compartido (la cuenta común) o tuyo. Al subir un fichero la web propone el banco y tú lo confirmas; en «Bancos» se cambia el nombre, de quién es, o se quita. Arriba eliges qué ver: «Compartido», «Míos» o «Todo».
+- **Nada se cuenta dos veces** (`link` y `view` en `js/gastos.js`): lo que sale de un banco tuyo y entra en la común con el mismo importe y pocos días de diferencia es «Lo que pongo en la común», no un gasto. Entre bancos tuyos es un traspaso, y lo que va a un bróker, «Inversiones». Si alguno no se empareja solo, pulsa el movimiento y cámbiale la categoría.
 - **El recibo mensual de la tarjeta no se suma** si tienes sus compras: es el mismo dinero. Los recibos anteriores al primer movimiento de la tarjeta salen como «Tarjeta sin detalle».
 - Las devoluciones restan. Lo cobrado y devuelto entero en 60 días se anula solo. La compra de una vivienda y el dinero que entra y sale con el mismo concepto van aparte, sin contar como gasto.
 - **Preguntas**: el buscador entiende tiendas, categorías, meses, años y comparaciones con reglas fijas (`Gastos.ask`). No es una inteligencia artificial, funciona sin conexión y, si no entiende algo, lo dice.

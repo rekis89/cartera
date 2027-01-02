@@ -23,7 +23,7 @@
     return { indice: 'a-vwce', nombre: 'Vanguard FTSE All-World', dias, series };
   };
 
-  /** Cuenta común inventada: dos años de recibos, compras y transferencias, siempre iguales. */
+  /** Cuenta común inventada, y la cuenta de Luis: dos años de recibos, compras y transferencias, siempre iguales. */
   function demoGastos() {
     const tx = [], pad = (n) => String(n).padStart(2, '0'); let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, eur = (a, b) => -Math.round((a + rnd() * (b - a)) * 100) / 100;
@@ -38,7 +38,19 @@
     }
     tx.sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
     let bal = 1840.2; for (const t of tx) if (t[1] === 'c') { t[4] = Math.round(bal * 100) / 100; bal -= t[3]; }
-    return { tx, rules: [], cats: [] };
+    // La cuenta propia: sueldo, lo que pone en la común, ahorro en un bróker y sus compras
+    const own = []; let left = 3120.5;
+    const mine = [['CAFE CENTRAL', 1.6, 4, 7], ['GIMNASIO NORTE', 34.9, 34.9, 1], ['GAME', 15, 60, 1], ['DECATHLON', 12, 55, 1], ['REPSOL', 40, 55, 1], ['RESTAURANTE SOL', 18, 42, 2], ['FARMACIA PLAZA', 4, 15, 1]];
+    for (const y of [2025, 2026]) for (let m = 1; m <= 12; m++) {
+      const d = (n) => `${y}-${pad(m)}-${pad(n)}`; let card = 0;
+      for (const [name, a, b, n] of mine) for (let i = 0; i < n; i++) { const v = eur(a, b); own.push([d(1 + Math.floor(rnd() * (y === 2026 && m === 12 ? 19 : 27))), 't', name, v, null, null, 'b2']); card += v; }
+      own.push([d(1), 'c', 'NOMINA EMPRESA DEMO', y === 2026 ? 2180 : 2100, null, null, 'b2'], [d(2), 'c', 'TRANSFERENCIA A CUENTA COMUN', -(900 + (m % 3 ? 0 : 150)), null, null, 'b2'], [d(6), 'c', 'TRANSFERENCIA DEGIRO', -300, null, null, 'b2'],
+        [d(7), 'c', 'RECIBO SPOTIFY', y === 2026 ? -11.99 : -10.99, null, null, 'b2'], [d(10), 'c', 'RECIBO DIGI MOVIL', -12, null, null, 'b2'], [d(12), 'c', 'RECIBO VISA 1111', Math.round(card * 100) / 100, null, null, 'b2']);
+    }
+    own.sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+    for (const t of own) if (t[1] === 'c') { t[4] = Math.round(left * 100) / 100; left -= t[3]; }
+    tx.push(...own); tx.sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+    return { tx, rules: [], cats: [], banks: [{ id: 'b1', name: 'Cuenta común', shared: true }, { id: 'b2', name: 'Banco de Luis', shared: false }] };
   }
 
   root.demoState = function () {

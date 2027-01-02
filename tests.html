@@ -447,6 +447,22 @@
     eq(h('cuanto gastamos en gasolina en 2026').total, 60, 'un bizum llamado Gasolina no tapa la categoría'); eq(h('cuanto en mediamarkt').total, 90); eq(h('cuanto en media markt').total, 90);
     const c = q('gastamos este mes mas que en febrero'); ok(c.kind === 'comparar' && c.a.period.from === '2026-03-01' && c.b.period.from === '2026-02-01', 'comparar'); eq(q('saldo de la cuenta').balance.amount, 900);
   });
+  t('Gastos: compartido y propio van separados, y lo que se pone en la común se cuenta una vez', () => {
+    const c = [['2026-01-02', 'c', 'TRAF. DE: LUIS SOTO GIL', 500, null], ['2026-02-02', 'c', 'TRAF. DE: LUIS SOTO GIL', 500, null], ['2026-03-02', 'c', 'TRAF. DE: LUIS SOTO GIL', 500, null], ['2026-01-02', 'c', 'TRAF. DE: ANA RUIZ SANZ', 500, null], ['2026-02-02', 'c', 'TRAF. DE: ANA RUIZ SANZ', 400, null], ['2026-03-02', 'c', 'TRAF. DE: ANA RUIZ SANZ', 400, null], ['2026-02-05', 't', 'MERCADONA', -80, null]];
+    const o = [['2026-01-01', 'c', 'TRANSFERENCIA A LUIS', -500, null], ['2026-02-01', 'c', 'TRANSFERENCIA A LUIS', -500, null], ['2026-03-01', 'c', 'TRANSFERENCIA A LUIS', -500, null], ['2026-02-01', 'c', 'NOMINA EMPRESA', 2000, null], ['2026-02-05', 't', 'MERCADONA', -80, null], ['2026-02-06', 'c', 'TRANSFERENCIA', -300, null], ['2026-02-10', 'c', 'TRANSFERENCIA DEGIRO', -50, null]];
+    let tx = Gastos.merge([], c).tx; tx = Gastos.merge(tx, o, 'b2').tx; tx = Gastos.merge(tx, [['2026-02-07', 'c', 'INGRESO', 300, null], ['2026-02-08', 't', 'ZARA', -20, null]], 'b3').tx;
+    eq(tx.length, 16, 'la misma compra en dos bancos no es un repetido'); eq(Gastos.merge(tx, o, 'b2').added, 0);
+    const g = { tx, banks: [{ id: 'b1', name: 'Común', shared: true }, { id: 'b2', name: 'Uno', shared: false }, { id: 'b3', name: 'Dos', shared: false }] }, v = (s) => { const m = Gastos.build(g, s); return [m, Gastos.summary(m, Gastos.yearPeriod(m, 2026))]; };
+    const [, a] = v('shared'), [mm, b] = v('mine'), [am, d] = v('all');
+    eq(a.total, 80); eq(a.income, 2800); eq(b.total, 100); eq(b.income, 2000); eq(b.toCommon, 1500); eq(b.invested, 50); eq(d.total, 180); eq(d.income, 3300, 'sueldo más lo que pone la otra persona');
+    eq(mm.list.filter((x) => x.cat === 'traspaso').length, 2, 'entre bancos propios'); ok(am.list.every((x) => am.full[x.i].i === x.i), 'posiciones');
+    eq(Gastos.ask('cuanto he puesto en la cuenta comun', mm, '2026-03-20').total, 1500); eq(Gastos.ask('cuanto ha puesto Ana', mm, '2026-03-20').people[0].total, 1300); eq(Gastos.ask('cuanto en mercadona', am, '2026-03-20').total, 160); eq(Gastos.ask('cuanto en mercadona', mm, '2026-03-20').total, 80);
+  });
+  t('Gastos: lo que ya estaba es de la cuenta común y cada cambio conserva su banco', () => {
+    const b = Gastos.banksOf({ tx: gastos() }); eq(b.length, 1); ok(b[0].shared && b[0].id === 'b1', 'compartido'); eq(Gastos.banksOf({}).length, 0);
+    const r = ['2026-01-01', 't', 'X', -1, null, null, 'b2']; ok(Gastos.withCat(r, 'ocio')[6] === 'b2' && Gastos.withCat(r, 'ocio')[5] === 'ocio' && Gastos.withCat(r, '')[6] === 'b2' && Gastos.withCat(r.slice(0, 5), '').length === 5, 'banco');
+    ok(Gastos.guessBank('Cuenta ES00 0049 0000 00', []) === 'Santander' && Gastos.guessBank('extracto Revolut Bank', []) === 'Revolut' && Gastos.guessBank('movimientos.csv', []) === '', 'reconocer el banco');
+  });
   t('Gastos: PDF de la cuenta, con una fila partida entre dos páginas', async () => {
     const row = (y, d, c, a, b) => [[45, d], [159, c], [420, a], [490, b]].map(([x, s]) => `BT 1 0 0 1 ${x} ${y} Tm /F1 12 Tf (${s}) Tj ET`).join('\n'), head = row(780, 'Fecha', 'Concepto', 'Importe', 'Saldo');
     const pages = [head + '\n' + row(740, '05/03/2026', 'RBO AGUA', '-30,00', '1.070,00'), head + '\nBT 1 0 0 1 45 750 Tm /F1 12 Tf (Valor ) Tj ET\nBT 1 0 0 1 75 750 Tm /F1 12 Tf (04/03/2026) Tj ET\n' + row(700, '01/03/2026', 'Regalo \\(cumple\\)', '1.100,00', '1.100,00')];

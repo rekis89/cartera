@@ -2839,15 +2839,18 @@
     $('#mFile', d).addEventListener('change', async (e) => { const file = e.target.files[0]; if (file) show(await readText(file)); });
   }
 
-  /* ===================== VISTA: GASTOS (cuenta común) ===================== */
+  /* ===================== VISTA: GASTOS (cuenta común y bancos propios) ===================== */
   const gTx = () => (S.data.gastos && S.data.gastos.tx) || [];
-  /** Los movimientos ya clasificados. Se recalcula solo si cambian: quien los toca pone un objeto nuevo en S.data.gastos. */
+  /** Los movimientos ya clasificados, los que se ven ahora (compartido, míos o todo). Se recalcula solo si cambian: quien los toca pone un objeto nuevo en S.data.gastos. */
   function gModel() {
-    if (S.gFor !== S.data.gastos || !S.gModel) { S.gFor = S.data.gastos; S.gModel = Gastos.build(S.data.gastos); }
-    return S.gModel;
+    if (S.gFor !== S.data.gastos || !S.gAll) { S.gFor = S.data.gastos; S.gAll = Gastos.classify(S.data.gastos); S.gViews = {}; }
+    const k = gUi().scope;
+    return S.gViews[k] || (S.gViews[k] = Gastos.view(S.gAll, k));
   }
-  const gUi = () => S.ui.gastos || (S.ui.gastos = { year: null, month: '', cat: '', shop: '', q: '', shown: 25, ask: '', allCats: false });
-  const gSave = (change) => { S.data.gastos = { tx: gTx(), rules: [], cats: [], ...S.data.gastos, ...change }; };
+  const G_SCOPES = [['shared', 'Compartido'], ['mine', 'Míos'], ['all', 'Todo']];
+  const gUi = () => S.ui.gastos || (S.ui.gastos = { scope: 'shared', year: null, month: '', cat: '', shop: '', q: '', shown: 25, ask: '', allCats: false });
+  const gBanks = () => Gastos.banksOf(S.data.gastos);
+  const gSave = (change) => { S.data.gastos = { tx: gTx(), rules: [], cats: [], banks: gBanks(), ...S.data.gastos, ...change }; };
   const int = (v) => Math.round(v).toLocaleString('es-ES', { useGrouping: 'always' });
   const times = (n, one, many) => `${int(n)} ${n === 1 ? one : many}`;
   const monthLong = (ym) => new Date(ym + '-15T12:00:00').toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
@@ -2859,6 +2862,9 @@
     return `<span class="g-diff ${d > 0 ? 'neg' : 'pos'}">${d > 0 ? '▲' : '▼'} ${M(Math.abs(d))} ${d > 0 ? 'más' : 'menos'}</span> <span class="muted">que ${label}</span>`;
   }
   const G_CHIPS = ['¿En qué gastamos más?', '¿Cuánto gastamos al mes en comida?', '¿Cómo podemos ahorrar?', '¿Qué domiciliaciones tenemos?', '¿Gastamos más que el año pasado?', '¿Qué mes gastamos más?', '¿Cuál fue el gasto más grande?', '¿Quién pone más dinero?'];
+  const G_CHIPS_MINE = ['¿En qué gasto más?', '¿Cuánto gasto al mes en comida?', '¿Cómo puedo ahorrar?', '¿Qué domiciliaciones tengo?', '¿Gasto más que el año pasado?', '¿Qué mes gasto más?', '¿Cuál fue el gasto más grande?', '¿Cuánto he puesto en la cuenta común?'];
+  /** Frases en plural (lo de los dos) o en singular (lo propio). */
+  const gWe = (m) => (many, one) => (m.mine ? one : many);
   const catOptions = (m, sel, first) => {
     const opt = (c) => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`, of = (k) => m.cats.filter((c) => c.kind === k).sort((a, b) => (a.id === 'otros') - (b.id === 'otros') || a.name.localeCompare(b.name, 'es')).map(opt).join('');
     return `${first || ''}<optgroup label="Gastos">${of('gasto')}</optgroup><optgroup label="Dinero que entra">${of('entra')}</optgroup><optgroup label="No cuenta como gasto">${of('no')}</optgroup>`;
@@ -2866,14 +2872,22 @@
   const gBars = (rows, name, max, extra, pick) => `<div class="g-bars">${rows.map((r) => `<button type="button" class="g-bar" ${pick(r)}><span class="g-bar-top"><b>${esc(name(r))}</b><span class="num">${M(r.total)}</span></span>
       <span class="bar"><i style="width:${Math.max(0.8, Math.max(0, r.total) / max * 100).toFixed(1)}%"></i></span>${extra ? `<span class="g-bar-sub small">${extra(r)}</span>` : ''}</button>`).join('')}</div>`;
 
+  const scopeSeg = () => `<div class="seg g-scopes" role="group" aria-label="Qué gastos ver">${G_SCOPES.map(([id, name]) => `<button type="button" data-scope="${id}" class="${gUi().scope === id ? 'on' : ''}" aria-pressed="${gUi().scope === id}">${name}</button>`).join('')}</div>`;
   function viewGastos() {
     if (!gTx().length) {
-      return `<div class="card empty" style="padding:48px 20px"><h3>Aquí verás en qué se va el dinero de la cuenta común</h3>
-        <p style="max-width:60ch;margin-inline:auto">Descarga del banco los movimientos de la cuenta (PDF o CSV) y los de la tarjeta (CSV) y añádelos aquí, todos a la vez. Cada compra se clasifica sola y podrás preguntar lo que quieras.</p>
+      return `<div class="card empty" style="padding:48px 20px"><h3>Aquí verás en qué se va el dinero</h3>
+        <p style="max-width:60ch;margin-inline:auto">Descarga de tus bancos los movimientos de la cuenta (PDF o CSV) y los de la tarjeta (CSV) y añádelos aquí, todos a la vez. De cada banco dices si es compartido o tuyo. Cada compra se clasifica sola y podrás preguntar lo que quieras.</p>
         <div class="row gap" style="justify-content:center;flex-wrap:wrap;margin-top:16px"><button class="btn primary" data-g="add"><i class="ic ic-plus"></i>Añadir ficheros</button></div>
         <p class="hint" style="margin-top:14px">Los ficheros se leen en este dispositivo y se guardan cifrados con tu contraseña, como el resto.</p></div>`;
     }
-    const m = gModel(), u = gUi();
+    const m = gModel(), u = gUi(), we = gWe(m), several = m.banks.length > 1;
+    const tools = `<button class="btn ghost sm" data-g="banks">Bancos</button><button class="btn ghost sm" data-g="sort">Categorías</button>
+      <button class="btn primary sm" data-g="add"><i class="ic ic-plus"></i>Añadir ficheros</button>`;
+    if (!m.list.length) {
+      return `<div class="toolbar">${scopeSeg()}<span class="grow"></span>${tools}</div>
+        <div class="card empty" style="padding:48px 20px"><h3>${m.mine ? 'Aún no hay gastos solo tuyos' : 'Aún no hay gastos compartidos'}</h3>
+        <p style="max-width:60ch;margin-inline:auto">${m.mine ? 'Añade los movimientos de un banco que uses tú y márcalo como «Solo míos». Lo que pases de ahí a la cuenta común no contará como gasto.' : 'Añade los movimientos de la cuenta común y marca ese banco como «Compartido».'} Si el banco ya está y no es lo que toca, cámbialo en <button class="link" data-g="banks">Bancos</button>.</p></div>`;
+    }
     if (u.year === null || (u.year && !m.years.includes(+u.year))) { u.year = String(m.years[0]); u.month = ''; }
     const p = u.month ? Gastos.monthPeriod(+u.month.slice(0, 4), +u.month.slice(5)) : Gastos.yearPeriod(m, u.year || null);
     const s = Gastos.summary(m, p), q = Gastos.before(m, p), old = q ? Gastos.summary(m, q) : null;
@@ -2882,33 +2896,35 @@
     const title = u.month ? monthLong(u.month) : u.year || 'todos los años', months = u.year ? Gastos.byMonth(m, Gastos.yearPeriod(m, u.year)) : [];
     const loose = Gastos.group(m.list.filter((x) => x.cat === 'otros' && x.kind === 'gasto'), (x) => x.shop).length;
     const cats = s.cats.filter((c) => c.total > 0), oldCat = (id) => (old && q.detail ? (old.cats.find((c) => c.key === id) || { total: 0 }).total : null);
-    const left = s.income - s.total, all = Gastos.bills(m), on = all.filter((b) => b.active), monthly = on.reduce((t, b) => t + b.year, 0) / 12, tips = Gastos.advice(m), save = tips.reduce((t, x) => t + x.save, 0);
+    const left = s.income - s.total - (m.mine ? s.toCommon : 0), froms = m.scope === 'shared' ? null : s.sources, all = Gastos.bills(m), on = all.filter((b) => b.active), monthly = on.reduce((t, b) => t + b.year, 0) / 12, tips = Gastos.advice(m), save = tips.reduce((t, x) => t + x.save, 0);
     const shownCats = u.allCats ? cats : cats.slice(0, 10), putMax = Math.max(1, ...s.people.map((x) => x.total), s.other);
     return `
+    <div class="toolbar g-top">${scopeSeg()}<span class="grow"></span>${tools}</div>
     <div class="toolbar">${yearSeg('gYears', m.years, u.year, ['', 'Total'], 'Año de los gastos')}
       ${u.year ? `<select id="gMonth" aria-label="Mes"><option value="">Todo el año</option>${months.slice().reverse().map((x) => `<option value="${x.month}" ${x.month === u.month ? 'selected' : ''}>${cap(monthLong(x.month))}</option>`).join('')}</select>` : ''}
-      <span class="grow"></span>
-      <button class="btn ghost sm" data-g="sort">Categorías</button>
-      <button class="btn primary sm" data-g="add"><i class="ic ic-plus"></i>Añadir ficheros</button></div>
+      ${m.scope === 'shared' ? '' : `<span class="small muted">${m.banks.map((b) => esc(b.name)).join(' · ')}</span>`}</div>
 
-    <div class="card g-ask"><form id="gAsk"><label for="gQ"><b>Pregunta lo que quieras de vuestros gastos</b></label>
-        <div class="g-ask-row"><input id="gQ" autocomplete="off" enterkeyhint="search" placeholder="Por ejemplo: ¿cuánto gastamos en gasolina en ${m.years[1] || m.years[0]}?" value="${esc(u.ask)}"><button class="btn primary">Preguntar</button></div></form>
-      <div class="g-chips">${G_CHIPS.map((c) => `<button type="button" class="g-chip" data-ask="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <div class="card g-ask"><form id="gAsk"><label for="gQ"><b>${we(m.scope === 'all' ? 'Pregunta lo que quieras de todos los gastos' : 'Pregunta lo que quieras de vuestros gastos', 'Pregunta lo que quieras de tus gastos')}</b></label>
+        <div class="g-ask-row"><input id="gQ" autocomplete="off" enterkeyhint="search" placeholder="Por ejemplo: ¿cuánto ${we('gastamos', 'gasté')} en gasolina en ${m.years[1] || m.years[0]}?" value="${esc(u.ask)}"><button class="btn primary">Preguntar</button></div></form>
+      <div class="g-chips">${(m.mine ? G_CHIPS_MINE : G_CHIPS).map((c) => `<button type="button" class="g-chip" data-ask="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       <div id="gAnswer" aria-live="polite">${u.ask ? answerHtml(Gastos.ask(u.ask, m, today()), m) : ''}</div></div>
 
     <div class="kpis money-kpis">
       <div class="kpi hero"><div class="lbl">Gastado en ${esc(title)}</div><div class="val">${M(s.total)}</div>
-        <div class="${old ? `delta ${s.total - old.total > 0.5 ? 'neg' : s.total - old.total < -0.5 ? 'pos' : ''}` : 'delta'}">${old ? `${s.total > old.total ? '▲' : '▼'} ${M(Math.abs(s.total - old.total))} ${s.total > old.total ? 'más' : 'menos'} que ${esc(wasLabel)}` : `<span class="muted">${times(s.spend.filter((x) => x.spent > 0).length, 'pago', 'pagos')}</span>`}</div></div>
+        <div class="${old ? `delta ${s.total - old.total > 0.5 ? 'neg' : s.total - old.total < -0.5 ? 'pos' : ''}` : 'delta'}">${old ? Math.abs(s.total - old.total) < 0.5 ? `Igual que ${esc(wasLabel)}` : `${s.total > old.total ? '▲' : '▼'} ${M(Math.abs(s.total - old.total))} ${s.total > old.total ? 'más' : 'menos'} que ${esc(wasLabel)}` : `<span class="muted">${times(s.spend.filter((x) => x.spent > 0).length, 'pago', 'pagos')}</span>`}</div></div>
       <div class="kpi"><div class="lbl">${u.month ? 'Al día, de media' : 'Al mes, de media'}</div><div class="val">${M(u.month ? s.total / Math.max(1, +(p.to > m.last ? m.last : p.to).slice(8)) : s.perMonth)}</div><div class="delta muted">${times(s.spend.filter((x) => x.spent > 0).length, 'pago', 'pagos')}</div></div>
-      <div class="kpi"><div class="lbl">Recibos domiciliados</div><div class="val">${M(s.fixed)}</div><div class="delta muted">${s.total > 0 ? pctPlain(s.fixed / s.total, 0) : '—'} de lo gastado${u.month ? '' : `, ${M(s.fixed / Math.max(1, s.months))} al mes`}</div></div>
-      <div class="kpi"><div class="lbl">Ha entrado</div><div class="val">${M(s.income)}</div><div class="delta muted">${Math.abs(left) < 1 ? 'lo mismo que habéis gastado' : `${M(Math.abs(left))} ${left > 0 ? 'más' : 'menos'} de lo gastado`}${m.balance ? `<br>En la cuenta hay ${M(m.balance.amount)} (${fd(m.balance.date)})` : ''}</div></div>
+      ${m.mine ? `<div class="kpi"><div class="lbl">Lo que pones en la común</div><div class="val">${M(s.toCommon)}</div><div class="delta muted">No cuenta como gasto tuyo${u.month ? '' : `: ${M(s.toCommon / Math.max(1, s.months))} al mes`}</div></div>`
+    : `<div class="kpi"><div class="lbl">Recibos domiciliados</div><div class="val">${M(s.fixed)}</div><div class="delta muted">${s.total > 0 ? pctPlain(s.fixed / s.total, 0) : '—'} de lo gastado${u.month ? '' : `, ${M(s.fixed / Math.max(1, s.months))} al mes`}</div></div>`}
+      <div class="kpi"><div class="lbl">Ha entrado</div><div class="val">${M(s.income)}</div><div class="delta muted">${m.mine ? (left >= 0 ? `Te quedan ${M(left)} después de gastar y de poner en la común` : `Faltan ${M(-left)} para lo que gastas y pones en la común`) : Math.abs(left) < 1 ? 'lo mismo que habéis gastado' : `${M(Math.abs(left))} ${left > 0 ? 'más' : 'menos'} de lo gastado`}${m.balance ? `<br>${several ? 'En las cuentas' : 'En la cuenta'} hay ${M(m.balance.amount)}${several ? '' : ` (${fd(m.balance.date)})`}` : ''}</div></div>
     </div>
 
     <div class="grid-2">
       <div class="card"><div class="card-head"><h3>${u.year ? `Mes a mes en ${u.year}` : 'Año a año'}<span class="sub">Pulsa ${u.year ? 'un mes' : 'un año'} para verlo todo de ese ${u.year ? 'mes' : 'año'}</span></h3>
         <div class="legend"><span><i class="lg-1"></i>Compras</span><span><i class="lg-2"></i>Recibos</span></div></div><div class="chart" id="chGastos"></div></div>
-      <div class="card"><div class="card-head"><h3>Quién ha puesto el dinero<span class="sub">En ${esc(title)}</span></h3></div>
-        ${s.people.length || s.other > 0 ? gBars([...s.people.map((x) => ({ ...x, key: x.who })), ...(s.other > 0.5 ? [{ key: '', who: 'Ayudas, bizum y otros', total: s.other }] : [])], (r) => r.who, putMax, (r) => `<span class="muted">${s.income > 0 ? pctPlain(r.total / s.income, 0) : '—'} de lo que ha entrado</span>`, (r) => `data-in="${esc(r.key)}"`) : '<p class="hint">No ha entrado dinero en este periodo.</p>'}</div>
+      ${froms ? `<div class="card"><div class="card-head"><h3>De dónde viene el dinero<span class="sub">En ${esc(title)}</span></h3></div>
+        ${froms.length ? gBars(froms, (r) => r.name, Math.max(1, froms[0].total), (r) => `<span class="muted">${s.income > 0 ? pctPlain(r.total / s.income, 0) : '—'} de lo que ha entrado</span>`, (r) => (r.key.startsWith('p:') ? `data-in="${esc(r.name)}"` : `data-cat="${esc(r.key)}"`)) : '<p class="hint">No ha entrado dinero en este periodo.</p>'}
+        ${s.invested > 0.5 ? `<p class="hint" style="margin-top:12px">Aparte, has pasado ${M(s.invested)} a inversiones: no cuentan como gasto.</p>` : ''}</div>` : `<div class="card"><div class="card-head"><h3>Quién ha puesto el dinero<span class="sub">En ${esc(title)}</span></h3></div>
+        ${s.people.length || s.other > 0 ? gBars([...s.people.map((x) => ({ ...x, key: x.who })), ...(s.other > 0.5 ? [{ key: '', who: 'Ayudas, bizum y otros', total: s.other }] : [])], (r) => r.who, putMax, (r) => `<span class="muted">${s.income > 0 ? pctPlain(r.total / s.income, 0) : '—'} de lo que ha entrado</span>`, (r) => `data-in="${esc(r.key)}"`) : '<p class="hint">No ha entrado dinero en este periodo.</p>'}</div>`}
     </div>
 
     <div class="grid-2b">
@@ -2919,9 +2935,9 @@
         ${s.shops.length ? gBars(s.shops.slice(0, 10), (r) => r.key, s.shops[0].total, (r) => `<span class="muted">${times(r.n, 'compra', 'compras')}${r.n > 1 ? `, ${M(r.total / r.n)} de media` : ''} · ${esc(m.byId.get(r.cat).name)}</span>`, (r) => `data-shop="${esc(r.key)}"`) : '<p class="hint">No hay compras en este periodo.</p>'}</div>
     </div>
 
-    ${tips.length ? `<div class="card g-tips"><div class="card-head"><h3>Dónde podríais ahorrar<span class="sub">Con los últimos 12 meses.${save ? ` Sumando todas las ideas, unos ${euros(save)} al año` : ''}</span></h3></div>
+    ${tips.length ? `<div class="card g-tips"><div class="card-head"><h3>${we('Dónde podríais ahorrar', 'Dónde podrías ahorrar')}<span class="sub">Con los últimos 12 meses.${save ? ` Sumando todas las ideas, unos ${euros(save)} al año` : ''}</span></h3></div>
       ${tips.map((x, i) => `<div class="g-tip"><div><b>${esc(x.title)}</b><p>${esc(x.text)}</p><button class="link small" data-tip="${i}">Ver los pagos</button></div>${x.save ? `<div class="g-save"><b>${euros(x.save)}</b><span class="small">menos al año</span></div>` : ''}</div>`).join('')}
-      <p class="hint">Son cuentas hechas con vuestros movimientos y una suposición escrita en cada una. Vosotros sabéis qué merece la pena.</p></div>` : ''}
+      <p class="hint">Son cuentas hechas con ${we('vuestros', 'tus')} movimientos y una suposición escrita en cada una. ${we('Vosotros sabéis', 'Tú sabes')} qué merece la pena.</p></div>` : ''}
 
     <div class="card g-bills"><div class="card-head"><h3>Domiciliaciones<span class="sub">${times(on.length, 'recibo activo', 'recibos activos')}: ${M(monthly)} al mes de media en los últimos 12 meses</span></h3></div>
       ${billsTable(on, m)}
@@ -2932,7 +2948,9 @@
         <select id="gCat" aria-label="Categoría">${catOptions(m, u.cat, '<option value="">Todas las categorías</option>')}</select>
         ${u.shop ? `<button class="g-chip on" id="gShopOff" title="Quitar este filtro">${esc(u.shop)} ✕</button>` : ''}</div>
       <div id="gList"></div></div>
-    <p class="hint money-note">${m.cardFrom ? `Los recibos de la tarjeta que salen en la cuenta no se suman como gasto: ya está cada compra por separado${m.first < m.cardFrom ? ` desde el ${fd(m.cardFrom)}. Antes de esa fecha no hay detalle y salen como «Tarjeta sin detalle»` : ''}.` : 'Aún no has añadido los movimientos de la tarjeta: sus recibos salen como «Tarjeta sin detalle».'} Las devoluciones restan. La compra de la casa no cuenta como gasto.${loose ? ` <button class="link" data-g="sort">Quedan ${times(loose, 'comercio', 'comercios')} sin clasificar</button>.` : ''} Movimientos del ${fd(m.first)} al ${fd(m.last)}. <button class="link" data-g="csv">Descargarlos en CSV</button>.</p>`;
+    <p class="hint money-note">${m.cardFrom ? 'Los recibos de la tarjeta que salen en la cuenta no se suman como gasto: ya está cada compra por separado.' : 'Aún no has añadido los movimientos de la tarjeta: sus recibos salen como «Tarjeta sin detalle».'}${m.banks.filter((b) => b.cardFrom && b.first < b.cardFrom).map((b) => ` ${several ? `En ${esc(b.name)}, antes` : 'Antes'} del ${fd(b.cardFrom)} no hay detalle y salen como «Tarjeta sin detalle».`).join('')}
+      Las devoluciones restan. ${m.mine ? 'Lo que pasas a la cuenta común, a otro banco tuyo o a inversiones no cuenta como gasto.' : 'La compra de la casa no cuenta como gasto.'}${m.scope === 'all' ? ' Lo que pasas de tus bancos a la cuenta común se cuenta una sola vez, cuando se gasta.' : ''}${loose ? ` <button class="link" data-g="sort">Quedan ${times(loose, 'comercio', 'comercios')} sin clasificar</button>.` : ''}
+      ${several ? `Movimientos de ${m.banks.map((b) => `${esc(b.name)}, del ${fd(b.first)} al ${fd(b.last)}`).join('; ')}.` : `Movimientos del ${fd(m.first)} al ${fd(m.last)}.`} <button class="link" data-g="csv">Descargarlos en CSV</button>.</p>`;
   }
 
   function billsTable(list, m, off) {
@@ -2943,20 +2961,24 @@
   /** Pone en palabras lo que contesta Gastos.ask. Siempre dice de qué y de cuándo habla, para que se vea si ha entendido otra cosa. */
   function answerHtml(a, m) {
     if (!a) return '';
+    const we = gWe(m);
     const name = (id) => (m.byId.get(id) || { name: id }).name, per = (p) => (p.year ? `en ${p.year}` : /^(desde|todos)/.test(p.label) ? (p.label.startsWith('todos') ? 'desde el principio' : p.label) : /^(hoy|ayer)$/.test(p.label) ? p.label : /^ultim|^últim/.test(p.label) ? `en ${p.label.endsWith('mes') ? 'el' : 'los'} ${p.label}` : `en ${p.label}`);
     const list = (names) => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' y ' + names[names.length - 1]);
     const on = a.about && a.about.length ? ` en <b>${list(a.about.map(esc))}</b>` : '', box = (big, lines, more) => `<div class="g-answer"><p class="g-say">${big}</p>${lines ? `<p>${lines}</p>` : ''}${more || ''}</div>`;
     const moves = (l) => `<ul class="g-mini">${l.map((x) => `<li><span class="muted">${fd(x.date)}</span><span>${esc(x.shop)}</span><b class="num">${M(x.spent)}</b></li>`).join('')}</ul>`;
     const top = (rows, by, whole, k) => `<ul class="g-mini">${rows.slice(0, k || 6).map((r) => `<li><span>${esc(by === 'cat' ? name(r.key) : r.key)}</span><span class="muted">${whole > 0 ? pctPlain(r.total / whole, 0) : ''}</span><b class="num">${M(r.total)}</b></li>`).join('')}</ul>`;
     const see = a.found && a.found.length === 1 && a.found[0].type !== 'text' && a.period ? `<button class="link small" data-see="${esc(a.found[0].type)}" data-id="${esc(a.found[0].id)}" data-y="${a.period.year || ''}">Ver los pagos</button>` : '';
-    if (a.kind === 'desconocido') return box(`No encuentro nada con «${esc(a.word)}».`, 'Prueba con el nombre de una tienda o de una categoría, y con un año o un mes si quieres: «¿cuánto gastamos en farmacia en 2024?».');
+    if (a.kind === 'desconocido') return box(`No encuentro nada con «${esc(a.word)}».`, 'Prueba con el nombre de una tienda o de una categoría, y con un año o un mes si quieres: «¿cuánto ' + we('gastamos', 'gasté') + ' en farmacia en 2024?».' + (m.allBanks.some((x) => x.shared) && m.allBanks.some((x) => !x.shared) && m.scope !== 'all' ? ` Busco solo en «${m.mine ? 'Míos' : 'Compartido'}»: prueba también en «Todo».` : ''));
     if (a.kind === 'nada') return box('Todavía no hay movimientos.');
+    if (a.kind === 'comun') return a.n ? box(`Has puesto <b>${M(a.total)}</b> en la cuenta común ${per(a.period)}.`, `${cap(times(a.n, 'vez', 'veces'))}.${a.months >= 1.5 ? ` Sale a ${M(a.perMonth)} al mes.` : ''} No cuenta como gasto tuyo: se gasta después, desde la común.`) : box(`No veo dinero tuyo a la cuenta común ${per(a.period)}.`, 'Si lo hay, pulsa ese movimiento y ponle la categoría «Lo que pongo en la común».');
+    if (a.kind === 'ingresos') return a.total > 0 ? box(`Han entrado <b>${M(a.total)}</b> ${per(a.period)}.`, a.months >= 1.5 ? `Sale a ${M(a.perMonth)} al mes.` : '', top(a.sources.map((x) => ({ key: x.name, total: x.total })), 'shop', a.total)) : box(`No veo ingresos ${per(a.period)}.`);
+    if (a.kind === 'saldo' && a.banks.length > 1) return box(`Entre todas las cuentas hay <b>${M(a.balance.amount)}</b>.`, 'Es el saldo del último movimiento que has cargado de cada banco.', `<ul class="g-mini">${a.banks.map((x) => `<li><span>${esc(x.name)}</span><span class="muted">${fd(x.balance.date)}</span><b class="num">${M(x.balance.amount)}</b></li>`).join('')}</ul>`);
     if (a.kind === 'saldo') return a.balance ? box(`En la cuenta hay <b>${M(a.balance.amount)}</b>.`, `Es el saldo del último movimiento que has cargado, el ${fd(a.balance.date)}.`) : box('No sé el saldo: falta el fichero de la cuenta.');
-    if (a.kind === 'consejos') return a.items.length ? box(`Podríais gastar unos <b class="money">${int(a.items.reduce((t, x) => t + x.save, 0))} €</b> menos al año.`, 'Estas son las ideas que más pesan. Abajo están todas, explicadas.', `<ul class="g-mini">${a.items.filter((x) => x.save).slice(0, 5).map((x) => `<li><span>${esc(x.title)}</span><span></span><b class="num">${M(x.save)}</b></li>`).join('')}</ul>`) : box('No veo nada claro que recortar con los datos que hay.');
+    if (a.kind === 'consejos') return a.items.length ? box(`${we('Podríais', 'Podrías')} gastar unos <b class="money">${int(a.items.reduce((t, x) => t + x.save, 0))} €</b> menos al año.`, 'Estas son las ideas que más pesan. Abajo están todas, explicadas.', `<ul class="g-mini">${a.items.filter((x) => x.save).slice(0, 5).map((x) => `<li><span>${esc(x.title)}</span><span></span><b class="num">${M(x.save)}</b></li>`).join('')}</ul>`) : box('No veo nada claro que recortar con los datos que hay.');
     if (a.kind === 'recibos') {
       if (a.up) return a.items.length ? box(`${cap(times(a.items.length, 'recibo ha subido', 'recibos han subido'))} en los últimos 12 meses.`, 'Comparo lo que cuesta cada recibo de media con los 12 meses anteriores.', `<ul class="g-mini">${a.items.map((b) => `<li><span>${esc(b.name)}</span><span class="neg">▲ ${pctPlain(b.rise, 0)}</span><b class="num">${M(b.per)}</b></li>`).join('')}</ul>`) : box('Ningún recibo ha subido de forma clara en los últimos 12 meses.');
       const y = a.items.reduce((t, b) => t + b.year, 0);
-      return box(`Tenéis <b>${times(a.items.length, 'recibo activo', 'recibos activos')}</b>, que suman <b>${M(y / 12)}</b> al mes.`, `Son ${M(y)} en los últimos 12 meses.`, `<ul class="g-mini">${a.items.map((b) => `<li><span>${esc(b.name)}</span><span class="muted">${b.every}</span><b class="num">${M(b.year)}</b></li>`).join('')}</ul>`);
+      return box(`${we('Tenéis', 'Tienes')} <b>${times(a.items.length, 'recibo activo', 'recibos activos')}</b>, que suman <b>${M(y / 12)}</b> al mes.`, `Son ${M(y)} en los últimos 12 meses.`, `<ul class="g-mini">${a.items.map((b) => `<li><span>${esc(b.name)}</span><span class="muted">${b.every}</span><b class="num">${M(b.year)}</b></li>`).join('')}</ul>`);
     }
     if (a.kind === 'aportaciones') {
       if (!a.people.length) return box(`No veo dinero puesto ${per(a.period)}${a.only.length ? ` por ${list(a.only.map(esc))}` : ''}.`);
@@ -2965,24 +2987,24 @@
     }
     if (a.kind === 'comparar') {
       const d = a.a.total - a.b.total, what = a.b.total > 0 ? ` (${pctPlain(Math.abs(d) / a.b.total, 0)})` : '';
-      return box(Math.abs(d) < 1 ? `Habéis gastado lo mismo${on}.` : `Habéis gastado <span class="g-diff ${d > 0 ? 'neg' : 'pos'}">${d > 0 ? '▲' : '▼'} ${M(Math.abs(d))} ${d > 0 ? 'más' : 'menos'}</span>${what}${on} ${per(a.a.period)}.`, a.detail || !on ? '' : 'Ojo: en el periodo antiguo faltan los detalles de la tarjeta, así que la comparación se queda corta.',
+      return box(Math.abs(d) < 1 ? `${we('Habéis', 'Has')} gastado lo mismo${on}.` : `${we('Habéis', 'Has')} gastado <span class="g-diff ${d > 0 ? 'neg' : 'pos'}">${d > 0 ? '▲' : '▼'} ${M(Math.abs(d))} ${d > 0 ? 'más' : 'menos'}</span>${what}${on} ${per(a.a.period)}.`, a.detail || !on ? '' : 'Ojo: en el periodo antiguo faltan los detalles de la tarjeta, así que la comparación se queda corta.',
         `<ul class="g-mini">${[a.a, a.b].map((x) => `<li><span>${esc(cap(x.period.label))}</span><span class="muted">${times(x.n, 'pago', 'pagos')}</span><b class="num">${M(x.total)}</b></li>`).join('')}</ul>`);
     }
     if (a.kind === 'meses') {
       const l = a.months.slice().sort((x, y) => (a.asc ? x.total - y.total : y.total - x.total));
       if (!l.length) return box('No hay datos de ese periodo.');
-      return box(`El mes que ${a.asc ? 'menos' : 'más'} gastasteis${on} ${per(a.period)} fue <b>${monthLong(l[0].month)}</b>: ${M(l[0].total)}.`, '', `<ul class="g-mini">${l.slice(0, 6).map((r) => `<li><span>${esc(cap(monthLong(r.month)))}</span><span></span><b class="num">${M(r.total)}</b></li>`).join('')}</ul>`);
+      return box(`El mes que ${a.asc ? 'menos' : 'más'} ${we('gastasteis', 'gastaste')}${on} ${per(a.period)} fue <b>${monthLong(l[0].month)}</b>: ${M(l[0].total)}.`, '', `<ul class="g-mini">${l.slice(0, 6).map((r) => `<li><span>${esc(cap(monthLong(r.month)))}</span><span></span><b class="num">${M(r.total)}</b></li>`).join('')}</ul>`);
     }
     if (a.kind === 'dias') {
       const D = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'], l = a.days.slice().sort((x, y) => y.total - x.total);
-      return box(`El día que más gastáis${on} es el <b>${D[l[0].day]}</b>.`, `Cuento las compras ${per(a.period)}, sin los recibos.`, `<ul class="g-mini">${a.days.map((r) => `<li><span>${cap(D[r.day])}</span><span class="muted">${times(r.n, 'compra', 'compras')}</span><b class="num">${M(r.total)}</b></li>`).join('')}</ul>`);
+      return box(`El día que más ${we('gastáis', 'gastas')}${on} es el <b>${D[l[0].day]}</b>.`, `Cuento las compras ${per(a.period)}, sin los recibos.`, `<ul class="g-mini">${a.days.map((r) => `<li><span>${cap(D[r.day])}</span><span class="muted">${times(r.n, 'compra', 'compras')}</span><b class="num">${M(r.total)}</b></li>`).join('')}</ul>`);
     }
     if (a.kind === 'ultima') return a.list.length ? box(`La última vez${on} fue el <b>${fd(a.list[0].date)}</b>: ${M(a.list[0].spent)}.`, `En total hay ${times(a.n, 'pago', 'pagos')}.`, moves(a.list.slice(0, 5))) : box(`No veo ningún pago${on}.`);
     if (a.kind === 'grandes') return a.list.length ? box(`El pago más grande${on} ${per(a.period)} fue de <b>${M(a.list[0].spent)}</b> en ${esc(a.list[0].shop)}, el ${fd(a.list[0].date)}.`, '', moves(a.list)) : box(`No veo pagos${on} ${per(a.period)}.`);
-    if (a.kind === 'ranking') return a.rows.length ? box(`${a.by === 'cat' ? 'En lo que' : 'Donde'} más gastáis${on} ${per(a.period)} es <b>${esc(a.by === 'cat' ? name(a.rows[0].key) : a.rows[0].key)}</b>: ${M(a.rows[0].total)}.`, `En total fueron ${M(a.total)}.`, top(a.rows, a.by, a.total, 8) + see) : box(`No veo gastos${on} ${per(a.period)}.`);
-    if (!a.n && Math.abs(a.total) < 0.005) return box(`No habéis gastado nada${on} ${per(a.period)}.`);
+    if (a.kind === 'ranking') return a.rows.length ? box(`${a.by === 'cat' ? 'En lo que' : 'Donde'} más ${we('gastáis', 'gastas')}${on} ${per(a.period)} es <b>${esc(a.by === 'cat' ? name(a.rows[0].key) : a.rows[0].key)}</b>: ${M(a.rows[0].total)}.`, `En total fueron ${M(a.total)}.`, top(a.rows, a.by, a.total, 8) + see) : box(`No veo gastos${on} ${per(a.period)}.`);
+    if (!a.n && Math.abs(a.total) < 0.005) return box(`No ${we('habéis', 'has')} gastado nada${on} ${per(a.period)}.`);
     const prev = a.prev && a.prev.total > 0 ? `${spendDiff(a.total, a.prev.total, a.period.year ? `en ${a.period.year - 1}` : 'en el mismo periodo del año anterior')}.` : '';
-    return box(a.times ? `Han sido <b>${times(a.days, 'día', 'días')}</b>${on} ${per(a.period)}, con ${times(a.n, 'pago', 'pagos')}: ${M(a.total)} en total.` : a.avg && a.months >= 1.5 ? `Gastáis <b>${M(a.perMonth)}</b> al mes${on} ${per(a.period)}.` : `Habéis gastado <b>${M(a.total)}</b>${on} ${per(a.period)}.`,
+    return box(a.times ? `Han sido <b>${times(a.days, 'día', 'días')}</b>${on} ${per(a.period)}, con ${times(a.n, 'pago', 'pagos')}: ${M(a.total)} en total.` : a.avg && a.months >= 1.5 ? `${we('Gastáis', 'Gastas')} <b>${M(a.perMonth)}</b> al mes${on} ${per(a.period)}.` : `${we('Habéis', 'Has')} gastado <b>${M(a.total)}</b>${on} ${per(a.period)}.`,
       [a.avg && a.months >= 1.5 ? `En total, ${M(a.total)}.` : '', !a.times && a.n ? `${cap(times(a.n, 'pago', 'pagos'))}${a.n > 1 ? `, ${M(a.total / a.n)} de media` : ''}.` : '', !a.avg && a.months >= 1.5 ? `Sale a ${M(a.perMonth)} al mes.` : '', prev].filter(Boolean).join(' '),
       (a.rows.length > 1 ? top(a.rows, on ? 'shop' : 'cat', a.total) : a.list.length ? moves(a.list.filter((x) => x.spent > 0).slice(0, 5)) : '') + see);
   }
@@ -2994,7 +3016,7 @@
     const list = m.list.filter((x) => when(x) && (!u.cat || x.cat === u.cat) && (!u.shop || x.shop === u.shop) && (!t || (Gastos.plain(x.concept) + ' ' + Gastos.plain(x.shop) + ' ' + Gastos.plain(m.byId.get(x.cat).name)).includes(t) || Math.abs(x.amount).toFixed(2).replace('.', ',').startsWith(u.q.trim())));
     const total = list.reduce((s, x) => s + (x.kind === 'gasto' ? x.spent : 0), 0), came = list.reduce((s, x) => s + (x.kind === 'entra' ? x.amount : 0), 0);
     box.innerHTML = list.length ? `<p class="small muted" style="margin:0 0 6px">${times(list.length, 'movimiento', 'movimientos')}${total ? ` · gastado ${M(total)}` : ''}${came ? ` · ha entrado ${M(came)}` : ''}</p>
-      <ul class="g-list">${list.slice(0, u.shown).map((x) => `<li><button type="button" data-move="${x.i}"><span class="g-date small muted">${fd(x.date)}</span><span class="g-what"><b>${esc(x.shop)}</b><span class="tk-sub">${esc(m.byId.get(x.cat).name)}${x.src === 't' ? ' · Tarjeta' : x.bill ? ' · Domiciliado' : ''}${x.off ? ' · Anulado o devuelto' : ''}</span></span>
+      <ul class="g-list">${list.slice(0, u.shown).map((x) => `<li><button type="button" data-move="${x.i}"><span class="g-date small muted">${fd(x.date)}</span><span class="g-what"><b>${esc(x.shop)}</b><span class="tk-sub">${esc(m.byId.get(x.cat).name)}${x.src === 't' ? ' · Tarjeta' : x.bill ? ' · Domiciliado' : ''}${x.off ? ' · Anulado o devuelto' : ''}${m.banks.length > 1 ? ' · ' + esc((m.banks.find((b) => b.id === x.bank) || { name: '' }).name) : ''}</span></span>
         <span class="num ${x.kind === 'no' || x.off ? 'muted' : x.amount > 0 ? 'pos' : ''}">${M(x.amount, { signed: 1 })}</span></button></li>`).join('')}</ul>
       ${list.length > u.shown ? `<button class="btn ghost sm" id="gMore" style="margin-top:12px">Ver más (quedan ${int(list.length - u.shown)})</button>` : ''}` : '<p class="hint">Nada con estos filtros.</p>';
   }
@@ -3003,9 +3025,11 @@
     $$('[data-g]').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.g === 'add') return openGastosFiles();
       if (b.dataset.g === 'sort') return openGastosSort();
+      if (b.dataset.g === 'banks') return openBanks();
       download(`gastos-${today()}.csv`, Gastos.toCsv(gModel()), 'text/csv');
     }));
-    if (!gTx().length) return;
+    $$('[data-scope]').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.scope; Object.assign(gUi(), { scope: id, cat: '', shop: '', q: '', shown: 25, ask: '', allCats: false }); render(); $(`[data-scope="${id}"]`).focus({ preventScroll: true }); }));
+    if (!gTx().length || !gModel().list.length) return;
     const m = gModel(), u = gUi(), view = $('#view');
     const show = (f, all) => { Object.assign(u, { cat: '', shop: '', q: '', shown: 25 }, f); if (all) { u.year = ''; u.month = ''; } render(); $('#gMoves').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     bindYears('gYears', (v) => { u.year = v; u.month = ''; u.shown = 25; render(); });
@@ -3043,31 +3067,31 @@
 
   /** Ventana de un movimiento: cambiar su categoría, o la de todos los del mismo sitio. */
   function openMove(i) {
-    const m = gModel(), x = m.list[i], same = m.list.filter((y) => y.shop === x.shop).length, special = ['pagotarjeta', 'tarjeta', 'compracasa', 'paso'].includes(x.cat) || x.who && x.who !== 'Otra cuenta' || x.cat === 'ayudas';
+    const m = gModel(), x = m.full[i], same = m.full.filter((y) => y.shop === x.shop).length, bank = m.allBanks.find((b) => b.id === x.bank), special = ['pagotarjeta', 'tarjeta', 'compracasa', 'paso', 'sueldo'].includes(x.cat) || x.pair || x.who && x.who !== 'Otra cuenta' || x.cat === 'ayudas';
     const d = modal(`<header class="modal-head"><h2>${esc(x.shop)}</h2><button class="icon-btn" data-close>✕</button></header>
       <form id="gMoveForm" class="stack">
         <div><div class="kv"><span class="muted">Importe</span><b>${M(x.amount, { signed: 1 })}</b></div><div class="kv"><span class="muted">Fecha</span><b>${fd(x.date)}</b></div>
-          <div class="kv"><span class="muted">En el banco sale como</span><b style="text-align:right;overflow-wrap:anywhere">${esc(x.concept)}</b></div><div class="kv"><span class="muted">De</span><b>${x.src === 't' ? 'La tarjeta' : x.bill ? 'La cuenta (domiciliado)' : 'La cuenta'}</b></div></div>
+          <div class="kv"><span class="muted">En el banco sale como</span><b style="text-align:right;overflow-wrap:anywhere">${esc(x.concept)}</b></div><div class="kv"><span class="muted">De</span><b>${x.src === 't' ? 'La tarjeta' : x.bill ? 'La cuenta (domiciliado)' : 'La cuenta'}</b></div>${bank ? `<div class="kv"><span class="muted">Banco</span><b>${esc(bank.name)} (${bank.shared ? 'compartido' : 'mío'})</b></div>` : ''}</div>
         <label class="field"><span>Categoría</span><select name="cat">${catOptions(m, x.cat)}</select></label>
         ${same > 1 || !special ? `<fieldset class="g-scope"><legend class="small muted">Cambiar</legend>
           ${special ? '' : `<label class="check"><input type="radio" name="scope" value="all" checked> ${same > 1 ? `Los ${int(same)} de «${esc(x.shop)}» y los que vengan` : `Este y los que vengan de «${esc(x.shop)}»`}</label>`}
           <label class="check"><input type="radio" name="scope" value="one" ${special ? 'checked' : ''}> Solo este</label></fieldset>` : ''}
-        ${special ? '' : `<label class="field"><span>Nombre (para juntarlo con otro, escribe el mismo)</span><input name="name" autocomplete="off" value="${esc(x.shop)}" list="gShops"></label><datalist id="gShops">${[...new Set(m.list.map((y) => y.shop))].sort((a, b) => a.localeCompare(b, 'es')).map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`}
+        ${special ? '' : `<label class="field"><span>Nombre (para juntarlo con otro, escribe el mismo)</span><input name="name" autocomplete="off" value="${esc(x.shop)}" list="gShops"></label><datalist id="gShops">${[...new Set(m.full.map((y) => y.shop))].sort((a, b) => a.localeCompare(b, 'es')).map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`}
         <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></footer></form>`);
     $('#gMoveForm', d).addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target, cat = f.cat.value, all = f.scope && f.scope.value === 'all', name = f.name && f.elements.name ? f.elements.name.value.trim() : '';
       if (all) {
-        const tx = gTx().map((t, k) => (m.list[k].shop === x.shop && t[5] ? t.slice(0, 5) : t));
+        const tx = gTx().map((t, k) => (m.full[k].shop === x.shop && t[5] ? Gastos.withCat(t, '') : t));
         gSave({ tx, rules: gRule((S.data.gastos.rules || []), x, cat, name && name !== x.shop ? name : '') });
-      } else gSave({ tx: gTx().map((t, k) => (k === i ? [...t.slice(0, 5), cat] : t)) });
+      } else gSave({ tx: gTx().map((t, k) => (k === i ? Gastos.withCat(t, cat) : t)) });
       closeModal(); commit(); toast('Guardado');
     });
   }
 
   /** Clasificar de golpe lo que ha quedado sin categoría, y crear categorías propias. */
   function openGastosSort() {
-    const m = gModel(), rows = Gastos.group(m.list.filter((x) => x.cat === 'otros'), (x) => x.shop), own = m.cats.filter((c) => c.own), some = new Map(m.list.filter((x) => x.cat === 'otros').map((x) => [x.shop, x]));
+    const m = gModel(), rows = Gastos.group(m.full.filter((x) => x.cat === 'otros'), (x) => x.shop), own = m.cats.filter((c) => c.own), some = new Map(m.full.filter((x) => x.cat === 'otros').map((x) => [x.shop, x]));
     const d = modal(`<header class="modal-head"><h2>Categorías</h2><button class="icon-btn" data-close>✕</button></header><div class="stack">
       <form id="gNewCat" class="g-ask-row"><input name="n" autocomplete="off" maxlength="40" placeholder="Nombre de una categoría nueva" aria-label="Nombre de una categoría nueva"><button class="btn ghost">Crear</button></form>
       ${own.length ? `<div>${own.map((c) => `<div class="kv"><span>${esc(c.name)}</span><button class="btn danger ghost sm" data-delcat="${esc(c.id)}">Borrar</button></div>`).join('')}</div>` : ''}
@@ -3082,10 +3106,10 @@
       gSave({ cats: [...(S.data.gastos.cats || []), { id: uid(), name: n }] }); commit(); toast('Categoría creada'); openGastosSort();
     });
     $$('[data-delcat]', d).forEach((b) => b.addEventListener('click', async () => {
-      const id = b.dataset.delcat, c = m.byId.get(id), n = m.list.filter((x) => x.cat === id).length;
+      const id = b.dataset.delcat, c = m.byId.get(id), n = m.full.filter((x) => x.cat === id).length;
       closeModal();
       if (await confirmBox('Borrar categoría', `<p>¿Borrar «${esc(c.name)}»?${n ? ` ${n === 1 ? 'Su movimiento vuelve a la categoría que le toque' : `Sus ${int(n)} movimientos vuelven a la categoría que les toque`}; no se pierde ninguno.` : ''}</p>`, 'Borrar', true)) {
-        gSave({ cats: S.data.gastos.cats.filter((k) => k.id !== id), rules: (S.data.gastos.rules || []).filter((r) => r[1] !== id), tx: gTx().map((t) => (t[5] === id ? t.slice(0, 5) : t)) }); commit(); toast('Categoría borrada');
+        gSave({ cats: S.data.gastos.cats.filter((k) => k.id !== id), rules: (S.data.gastos.rules || []).filter((r) => r[1] !== id), tx: gTx().map((t) => (t[5] === id ? Gastos.withCat(t, '') : t)) }); commit(); toast('Categoría borrada');
       }
     }));
     const f = $('#gSortForm', d);
@@ -3097,18 +3121,85 @@
     });
   }
 
-  /** Añadir ficheros del banco: se leen aquí mismo, se enseña qué traen y solo se guarda lo nuevo. */
+  const bankKind = (name, shared) => `<select name="${name}"><option value="1" ${shared ? 'selected' : ''}>Compartido</option><option value="" ${shared ? '' : 'selected'}>Solo míos</option></select>`;
+
+  /** Los bancos: cambiar el nombre, decir si son compartidos o propios, o quitarlos con sus movimientos. */
+  function openBanks() {
+    const c = gModel(), list = c.allBanks;
+    const d = modal(`<header class="modal-head"><h2>Bancos</h2><button class="icon-btn" data-close>✕</button></header><form id="gBanks" class="stack">
+      <p class="hint">Lo compartido es lo que gastáis desde la cuenta común. Lo tuyo sale de tu dinero. Puedes cambiarlo cuando quieras: no se pierde nada.</p>
+      ${list.map((b, i) => `<fieldset class="g-bank"><legend class="sr-only">${esc(b.name)}</legend><label class="field"><span>Nombre</span><input name="n${i}" maxlength="40" autocomplete="off" required value="${esc(b.name)}"></label><label class="field"><span>De quién son los gastos</span>${bankKind('k' + i, b.shared)}</label>
+        <p class="small muted">${b.n ? `${times(b.n, 'movimiento', 'movimientos')}, del ${fd(b.first)} al ${fd(b.last)}` : 'Sin movimientos'} <button type="button" class="link small" data-delbank="${esc(b.id)}">Quitar</button></p></fieldset>`).join('')}
+      <p class="hint">Para añadir otro banco, pulsa «Añadir ficheros» y elige el suyo.</p>
+      <footer class="modal-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Guardar</button></footer></form>`);
+    const f = $('#gBanks', d);
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const next = list.map((b, i) => ({ id: b.id, name: f.elements['n' + i].value.trim(), shared: !!f.elements['k' + i].value }));
+      if (next.some((b) => !b.name)) return toast('Escribe el nombre de cada banco.', true);
+      if (new Set(next.map((b) => Gastos.plain(b.name))).size < next.length) return toast('Hay dos bancos con el mismo nombre.', true);
+      gSave({ banks: next }); Object.assign(gUi(), { year: null, month: '', cat: '', shop: '' }); closeModal(); commit(); toast('Guardado');
+    });
+    $$('[data-delbank]', d).forEach((el) => el.addEventListener('click', async () => {
+      const b = list.find((x) => x.id === el.dataset.delbank); closeModal();
+      if (await confirmBox('Quitar banco', `<p>¿Quitar «${esc(b.name)}» y ${b.n === 1 ? 'su movimiento' : `sus ${int(b.n)} movimientos`}? No se puede deshacer, pero puedes volver a añadir los ficheros. Las categorías que hayas enseñado se conservan.</p>`, 'Quitar', true)) {
+        const banks = gBanks().filter((x) => x.id !== b.id); gSave({ tx: gTx().filter((t) => Gastos.bankOf(t) !== b.id), banks }); Object.assign(gUi(), { year: null, month: '', cat: '', shop: '' }); commit(); toast('Banco quitado');
+      }
+    }));
+  }
+
+  /** Añadir ficheros: se leen aquí mismo, se propone de qué banco es cada uno y solo se guarda lo nuevo al confirmar. */
   function openGastosFiles() {
     const d = modal(`<header class="modal-head"><h2>Añadir ficheros del banco</h2><button class="icon-btn" data-close>✕</button></header><div class="stack">
-      <p class="hint">Puedes elegir varios a la vez: los movimientos de la cuenta (PDF o CSV), los de la tarjeta (CSV) y tu lista de categorías (CSV). Lo que ya esté no se repite, así que da igual si las fechas se pisan.</p>
+      <p class="hint">Puedes elegir varios a la vez, también de bancos distintos: los movimientos de la cuenta (PDF o CSV), los de la tarjeta (CSV) y tu lista de categorías (CSV). Lo que ya esté no se repite, así que da igual si las fechas se pisan.</p>
       <label class="field"><span>Ficheros</span><input type="file" id="gFiles" multiple accept=".pdf,.csv,.txt,application/pdf,text/csv"></label><div id="gFilesOut"></div></div>`, { wide: true });
+    const banks = gBanks(), out = $('#gFilesOut', d), kinds = new Map(), typed = new Map();
+    let items = [], rules = [], cats = [], ruled = 0;
+    const nameOf = (v, i) => (v === 'other' ? (typed.get(i) || '').trim() : v.startsWith('new:') ? v.slice(4) : (banks.find((b) => b.id === v) || { name: '' }).name);
+    /** Si el nombre escrito ya es un banco de la cartera, es ese mismo. */
+    const same = (name) => banks.find((b) => Gastos.plain(b.name) === Gastos.plain(name));
+    const fresh = () => [...new Map(items.map((x, i) => (x.r && x.bank ? nameOf(x.bank, i) : '')).filter((n) => n && !same(n)).map((n) => [Gastos.plain(n), n])).entries()];
+    /** Junta todo como quedaría: [movimientos, cuántos nuevos por fichero, bancos]. */
+    const mix = () => {
+      const all = banks.map((b) => ({ ...b })), made = new Map(); let tx = gTx();
+      for (const [k, name] of fresh()) { const id = all.some((b) => b.id === 'b1') ? uid().slice(0, 8) : 'b1'; all.push({ id, name, shared: isShared(k) }); made.set(k, id); }
+      items.forEach((x, i) => { if (!x.r) return; const name = x.bank ? nameOf(x.bank, i) : ''; if (!name) { x.added = null; return; } const j = Gastos.merge(tx, x.r.tx, (same(name) || { id: made.get(Gastos.plain(name)) }).id); tx = j.tx; x.added = j.added; x.repeated = j.repeated; });
+      return { tx, banks: all };
+    };
+    /** Un banco nuevo se propone compartido si dos personas ponen dinero en él. */
+    const isShared = (k) => (kinds.has(k) ? kinds.get(k) : items.some((x, i) => x.r && x.bank && Gastos.plain(nameOf(x.bank, i)) === k && Gastos.givers(x.r.tx).length > 1));
+    const note = (ok, file, text) => `<div class="alert ${ok ? 'ok' : 'warn'}"><span class="ico">${ok ? '✓' : '!'}</span><div style="flex:1;min-width:0"><b style="overflow-wrap:anywhere">${esc(file)}</b><br>${text}</div></div>`;
+    const paint = () => {
+      mix();
+      const news = fresh(), added = items.reduce((t, x) => t + (x.added || 0), 0), known = Gastos.BANKS.filter((n) => !same(n));
+      out.innerHTML = `<div class="stack">${items.map((x, i) => {
+        if (!x.r) return note(x.ok, x.name, x.text);
+        const c = Gastos.chain(x.r.tx), dates = x.r.tx.map((t) => t[0]).sort(), errs = x.r.errors;
+        return note(!errs.length && !c.bad && !!x.bank, x.name, `${x.r.src === 't' ? 'Tarjeta' : 'Cuenta'}: ${times(x.r.tx.length, 'movimiento', 'movimientos')}, del ${fd(dates[0])} al ${fd(dates[dates.length - 1])}.${x.added === null ? '' : ` ${x.added ? `<b>${int(x.added)} ${x.added === 1 ? 'nuevo' : 'nuevos'}</b>` : 'Ninguno nuevo'}${x.repeated ? `, ${int(x.repeated)} ya ${x.repeated === 1 ? 'estaba' : 'estaban'}` : ''}.`}${c.n ? (c.bad ? ` En ${times(c.bad, 'fila', 'filas')} el saldo no encaja con la anterior: puede faltar algún movimiento.` : ' El saldo encaja fila a fila.') : ''}${errs.length ? `<br>${errs.slice(0, 3).map(esc).join('<br>')}${errs.length > 3 ? `<br>y ${errs.length - 3} más` : ''}` : ''}
+          <label class="g-from"><span>De qué banco es</span><select data-bank="${i}"><option value="">Elige el banco…</option>${banks.length ? `<optgroup label="Los que ya tienes">${banks.map((b) => `<option value="${esc(b.id)}" ${x.bank === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</optgroup>` : ''}<optgroup label="Banco nuevo">${known.map((n) => `<option value="new:${esc(n)}" ${x.bank === 'new:' + n ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="other" ${x.bank === 'other' ? 'selected' : ''}>Otro…</option></optgroup></select></label>
+          ${x.bank === 'other' ? `<label class="g-from"><span>Nombre del banco</span><input data-typed="${i}" maxlength="40" autocomplete="off" value="${esc(typed.get(i) || '')}"></label>` : ''}`);
+      }).join('')}
+      ${news.length ? `<div><h3 class="sim-h">${news.length === 1 ? 'Banco nuevo' : 'Bancos nuevos'}</h3>${news.map(([k, name]) => `<label class="g-sort-row"><span><b>${esc(name)}</b><span class="tk-sub">¿De quién son estos gastos?</span></span>${bankKind('kind', isShared(k)).replace('<select', `<select data-kind="${esc(k)}"`)}</label>`).join('')}</div>` : ''}
+      ${added || ruled || items.some((x) => x.r && x.added === null) ? '<footer class="modal-foot"><span class="grow"></span><button class="btn primary" id="gDo">Guardar</button></footer>' : ''}</div>`;
+      $$('[data-bank]', out).forEach((el) => el.addEventListener('change', () => { const i = +el.dataset.bank; items[i].bank = el.value; paint(); const t = $(`[data-typed="${i}"]`, out) || $(`[data-bank="${i}"]`, out); t.focus(); }));
+      $$('[data-typed]', out).forEach((el) => el.addEventListener('change', () => { typed.set(+el.dataset.typed, el.value); paint(); }));
+      $$('[data-kind]', out).forEach((el) => el.addEventListener('change', () => kinds.set(el.dataset.kind, !!el.value)));
+      const go = $('#gDo', out);
+      if (go) go.addEventListener('click', () => {
+        const at = items.findIndex((x, i) => x.r && !(x.bank && nameOf(x.bank, i)));
+        if (at > -1) { toast(`Di de qué banco es «${items[at].name}».`, true); $(`[data-typed="${at}"]`, out) ? $(`[data-typed="${at}"]`, out).focus() : $(`[data-bank="${at}"]`, out).focus(); return; }
+        const r = mix(), n = items.reduce((t, x) => t + (x.added || 0), 0), used = new Set(items.map((x, i) => (x.r && x.added ? Gastos.plain(nameOf(x.bank, i)) : '')).filter(Boolean)), sides = new Set(r.banks.filter((b) => used.has(Gastos.plain(b.name))).map((b) => b.shared));
+        gSave({ tx: r.tx, rules, cats, banks: r.banks });
+        if (n) Object.assign(gUi(), { year: null, month: '', cat: '', shop: '', q: '' }, sides.size === 1 ? { scope: sides.has(true) ? 'shared' : 'mine' } : {});
+        closeModal(); commit(); toast(n ? `${times(n, 'movimiento guardado', 'movimientos guardados')}` : 'Categorías guardadas');
+      });
+    };
     $('#gFiles', d).addEventListener('change', async (e) => {
-      const files = [...e.target.files], out = $('#gFilesOut', d); if (!files.length) return;
+      const files = [...e.target.files]; if (!files.length) return;
       out.innerHTML = '<p class="hint">Leyendo…</p>';
-      let tx = gTx(), rules = ((S.data.gastos || {}).rules || []).slice(), cats = ((S.data.gastos || {}).cats || []).slice(), added = 0, ruled = 0;
-      const notes = [];
+      items = []; ruled = 0; typed.clear(); kinds.clear(); rules = ((S.data.gastos || {}).rules || []).slice(); cats = ((S.data.gastos || {}).cats || []).slice();
       for (const file of files) {
-        const say = (ok, text) => notes.push(`<div class="alert ${ok ? 'ok' : 'warn'}"><span class="ico">${ok ? '✓' : '!'}</span><div><b style="overflow-wrap:anywhere">${esc(file.name)}</b><br>${text}</div></div>`);
+        const say = (ok, text) => items.push({ name: file.name, ok, text });
         try {
           const head = new TextDecoder('latin1').decode(await file.slice(0, 5).arrayBuffer());
           let r;
@@ -3116,25 +3207,23 @@
           else { const text = await readText(file); r = Gastos.fromRules(text) || Gastos.fromCsv(text); }
           if (!r || (r.kind === 'tx' && !r.tx.length)) { say(false, 'No encuentro movimientos. Tiene que tener las columnas Fecha, Concepto (o Establecimiento) e Importe. Si es un PDF escaneado, no se puede leer: descarga el CSV.'); continue; }
           if (r.kind === 'rules') {
-            const fresh = [];
+            const made = [];
             for (const [text, name, label] of r.rules) {
               let c = [...Gastos.CATS, ...cats].find((k) => Gastos.plain(k.name) === Gastos.plain(name));
-              if (!c) { c = { id: uid(), name }; cats.push(c); fresh.push(name); }
+              if (!c) { c = { id: uid(), name }; cats.push(c); made.push(name); }
               const row = label ? [text, c.id, label] : [text, c.id], at = rules.findIndex((k) => Gastos.norm(k[0]) === Gastos.norm(text));
               if (at < 0) rules.push(row); else rules[at] = row;
               ruled++;
             }
-            say(true, `Lista de categorías con ${times(r.rules.length, 'comercio', 'comercios')}.${fresh.length ? ` Categorías nuevas: ${fresh.map(esc).join(', ')}.` : ''}`);
+            say(true, `Lista de categorías con ${times(r.rules.length, 'comercio', 'comercios')}.${made.length ? ` Categorías nuevas: ${made.map(esc).join(', ')}.` : ''}`);
             continue;
           }
-          const j = Gastos.merge(tx, r.tx), dates = r.tx.map((t) => t[0]).sort(), c = Gastos.chain(r.tx);
-          tx = j.tx; added += j.added;
-          say(!r.errors.length && !c.bad, `${r.src === 't' ? 'Tarjeta' : 'Cuenta'}: ${times(r.tx.length, 'movimiento', 'movimientos')}, del ${fd(dates[0])} al ${fd(dates[dates.length - 1])}. ${j.added ? `<b>${int(j.added)} ${j.added === 1 ? 'nuevo' : 'nuevos'}</b>` : 'Ninguno nuevo'}${j.repeated ? `, ${int(j.repeated)} ya ${j.repeated === 1 ? 'estaba' : 'estaban'}` : ''}.${c.n ? (c.bad ? ` En ${times(c.bad, 'fila', 'filas')} el saldo no encaja con la anterior: puede faltar algún movimiento.` : ' El saldo encaja fila a fila.') : ''}${r.errors.length ? `<br>${r.errors.slice(0, 3).map(esc).join('<br>')}${r.errors.length > 3 ? `<br>y ${r.errors.length - 3} más` : ''}` : ''}`);
+          // ¿De qué banco? El que ya tiene esos mismos movimientos; si no, lo que diga el fichero.
+          const had = banks.find((b) => Gastos.merge(gTx(), r.tx, b.id).repeated > Math.min(10, r.tx.length / 2)), guess = had ? had.name : Gastos.guessBank(file.name + ' ' + (r.head || ''), r.tx);
+          items.push({ name: file.name, r, bank: !guess ? '' : same(guess) ? same(guess).id : 'new:' + guess });
         } catch (err) { say(false, esc(err.message || 'No se puede leer.')); }
       }
-      out.innerHTML = `<div class="stack">${notes.join('')}${added || ruled ? `<footer class="modal-foot"><span class="grow"></span><button class="btn primary" id="gDo">Guardar</button></footer>` : ''}</div>`;
-      const go = $('#gDo', d);
-      if (go) go.addEventListener('click', () => { gSave({ tx, rules, cats }); if (added) Object.assign(gUi(), { year: null, month: '' }); closeModal(); commit(); toast(added ? `${int(added)} movimientos guardados` : 'Categorías guardadas'); });
+      paint();
     });
   }
 

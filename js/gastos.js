@@ -1,8 +1,9 @@
 /*
- * Gastos de la cuenta común: lee los ficheros del banco, clasifica cada movimiento y contesta preguntas. Sin pantalla ni red.
+ * Gastos: lee los ficheros del banco, clasifica cada movimiento y contesta preguntas. Sin pantalla ni red.
  *
- * Se guarda (cifrado, con el resto) { tx: [[fecha, origen, concepto, importe, saldo, categoría puesta a mano]], rules: [[texto, categoría, nombre]], cats: [{ id, name }] }.
+ * Se guarda (cifrado, con el resto) { tx: [[fecha, origen, concepto, importe, saldo, categoría puesta a mano, banco]], rules: [[texto, categoría, nombre]], cats: [{ id, name }], banks: [{ id, name, shared }] }.
  *  - origen: 'c' = cuenta, 't' = tarjeta. Importe negativo = sale dinero.
+ *  - Un banco es compartido (la cuenta común) o de quien lleva la cartera. Sin banco apuntado es el primero, 'b1'.
  *  - Los recibos de la tarjeta que salen en la cuenta son las mismas compras del fichero de la tarjeta: no se suman dos veces.
  */
 (function (root) {
@@ -41,6 +42,10 @@
     ['aporta', 'Dinero que ponéis', 'aportacion|aportaciones', 'entra'],
     ['ayudas', 'Ayudas y devoluciones públicas', 'ayuda|ayudas|gobierno|subvencion', 'entra'],
     ['recibido', 'Otros ingresos y bizum', 'ingresos|otros ingresos', 'entra'],
+    ['sueldo', 'Sueldo', 'sueldo|nomina', 'entra'],
+    ['comun', 'Lo que pongo en la común', '', 'no'],
+    ['traspaso', 'Entre mis cuentas', '', 'no'],
+    ['inversion', 'Inversiones', '', 'no'],
     ['pagotarjeta', 'Pago de la tarjeta', '', 'no'],
     ['paso', 'Dinero que entra y sale', '', 'no'],
     ['compracasa', 'Compra de la casa', 'compra de la casa', 'no'],
@@ -50,6 +55,29 @@
   const low = (s) => norm(s).toLowerCase();
   const sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
   const cents = (v) => Math.round(v * 100) / 100;
+
+  /* Bancos que se reconocen: [nombre, cómo se nombra (o su código BIC), su número en el IBAN, cómo escribe los conceptos o la cabecera] */
+  const BANKS = [
+    ['Abanca', 'ABANCA|CAGLES', '2080'], ['Bankinter', 'BANKINTER|BKBKES', '0128'], ['BBVA', 'BBVA', '0182'], ['CaixaBank', 'CAIXABANK|CAIXES|IMAGIN', '2100'], ['Cajamar', 'CAJAMAR|CCRIES', '3058'], ['Evo', 'EVO BANCO', '0239'],
+    ['Ibercaja', 'IBERCAJA|CAZRES', '2085'], ['ING', '\\bING\\b|INGDES', '1465'], ['Kutxabank', 'KUTXABANK|BASKES', '2095'], ['Laboral Kutxa', 'LABORAL KUTXA|CAJA LABORAL|CLPEES', '3035', '^(TRAF|TRFI)\\.? ?DE:|CANTIDADES EXPRESADAS EN EUROS'],
+    ['MyInvestor', 'MYINVESTOR|ANDBANK', '1544'], ['N26', '\\bN26\\b|NTSBDE', '1563'], ['Openbank', 'OPENBANK|OPENES', '0073'], ['Revolut', 'REVOLUT|REVOES|REVOLT', '1583'], ['Sabadell', 'SABADELL|BSABES', '0081'], ['Santander', 'BANCO SANTANDER|BSCHES', '0049'],
+    ['Trade Republic', 'TRADE REPUBLIC|TRBKDE', ''], ['Unicaja', 'UNICAJA|UCJAES', '2103'], ['Wise', '\\bWISE\\b|TRWIBE', ''],
+  ].map(([name, re, iban, style]) => ({ name, re: new RegExp(re), iban, style: style ? new RegExp(style) : null }));
+  const BROKERS = /TRADE REPUBLIC|MYINVESTOR|DEGIRO|INTERACTIVE BROKERS|ETORO|XTB\b|SCALABLE|INDEXA|FINIZENS|RENTA ?4|FREEDOM24|COINBASE|BINANCE|BITVAVO|KRAKEN|BIT2ME|CRYPTO\.COM|BITPANDA/;
+
+  /** De qué banco es un fichero, por lo que pone en su cabecera o por cómo escribe los conceptos. '' si no se sabe. */
+  function guessBank(text, tx) {
+    const n = norm(text), iban = n.match(/\bES\d\d ?(\d{4})/), by = (f) => (BANKS.find(f) || { name: '' }).name;
+    return (iban && by((b) => b.iban === iban[1])) || by((b) => b.re.test(n)) || by((b) => b.style && (b.style.test(n) || (tx || []).filter((t) => b.style.test(norm(t[2]))).length > 2));
+  }
+  /** Los bancos de la cartera. Lo que se cargó antes de poder separarlos era la cuenta común. */
+  function banksOf(g) {
+    if (g && g.banks && g.banks.length) return g.banks;
+    return g && g.tx && g.tx.length ? [{ id: 'b1', name: guessBank('', g.tx) || 'Cuenta común', shared: true }] : [];
+  }
+  const bankOf = (t) => t[6] || 'b1';
+  /** El mismo movimiento con otra categoría puesta a mano ('' la quita), sin perder su banco. */
+  const withCat = (t, cat) => (t[6] ? [...t.slice(0, 5), cat || null, t[6]] : cat ? [...t.slice(0, 5), cat] : t.slice(0, 5));
 
   /* Marcas conocidas: [cómo sale en el banco, nombre, categoría]. Las primeras mandan. */
   const BRANDS = [
@@ -128,7 +156,7 @@
         const bal = map.balance === undefined ? NaN : root.CSV.parseNum(r[map.balance], true);
         tx.push([date, src, concept, cents(amount), isFinite(bal) ? cents(bal) : null]);
       });
-      return { kind: 'tx', src, tx, errors };
+      return { kind: 'tx', src, tx, errors, head: rows.slice(0, h + 1).flat().join(' ') };
     }
     return null;
   }
@@ -136,12 +164,13 @@
   /** Movimientos del PDF de la cuenta: columnas Fecha · Concepto · Importe · Saldo, con «Valor dd/mm/aaaa» debajo a veces. */
   function fromPdf(pages) {
     const tx = [], errors = [];
-    let cur = null, col = null, value = false;
+    let cur = null, col = null, value = false, head = null;
     for (const items of pages) {
       const at = (t) => items.find((x) => x.text.trim() === t);
       const h = { d: at('Fecha'), c: at('Concepto'), a: at('Importe'), b: at('Saldo') };
       if (h.d && h.c && h.a && h.b && Math.abs(h.d.y - h.b.y) < 2) col = { c: h.c.x, a: h.a.x, b: h.b.x, y: h.d.y }; else if (col) col = { ...col, y: Infinity };
       if (!col) continue;
+      if (head === null) head = items.filter((x) => x.y > col.y + 1).map((x) => x.text).join(' ');
       let y = null;
       for (const t of items) {
         const s = t.text.trim();
@@ -161,7 +190,7 @@
       if (!date || !isFinite(amount) || !concept) { errors.push(`Movimiento del ${r.date}: no lo entiendo.`); continue; }
       out.push([date, 'c', concept, cents(amount), isFinite(bal) ? cents(bal) : null]);
     }
-    return out.length ? { kind: 'tx', src: 'c', tx: out, errors } : null;
+    return out.length ? { kind: 'tx', src: 'c', tx: out, errors, head } : null;
   }
 
   /** Lista de categorías propia: columnas Texto, Categoría y (si se quiere) Nombre. Sirve para clasificar comercios de golpe. */
@@ -178,9 +207,10 @@
     return { n, bad };
   }
 
-  const sameKey = (t) => (t[4] !== null && t[4] !== undefined ? `${t[0]}|${t[1]}|${t[3]}|${t[4]}` : `${t[0]}|${t[1]}|${t[3]}|${norm(t[2])}`);
-  /** Junta lo que ya había con lo nuevo. Si un movimiento está en los dos, no se repite; dos compras iguales el mismo día sí se conservan. */
-  function merge(old, add) {
+  const sameKey = (t) => `${bankOf(t)}|${t[0]}|${t[1]}|${t[3]}|${t[4] !== null && t[4] !== undefined ? t[4] : norm(t[2])}`;
+  /** Junta lo que ya había con lo nuevo. bank: de qué banco es lo nuevo. Si un movimiento está en los dos, no se repite; dos compras iguales el mismo día sí se conservan. */
+  function merge(old, add, bank) {
+    if (bank && bank !== 'b1') add = add.map((t) => [...t.slice(0, 5), t[5] || null, bank]);
     const have = new Map(), seen = new Map(), fresh = [];
     for (const t of old) have.set(sameKey(t), (have.get(sameKey(t)) || 0) + 1);
     for (const t of add) { const k = sameKey(t), n = (seen.get(k) || 0) + 1; seen.set(k, n); if (n > (have.get(k) || 0)) fresh.push(t); }
@@ -197,23 +227,35 @@
     return false;
   }
 
-  /** Prepara todo: cada movimiento con su comercio, su categoría y si es un recibo domiciliado. */
-  function build(g) {
+  /** Quién manda dinero a menudo: los nombres que salen en las transferencias recibidas. */
+  function givers(tx) {
+    const people = new Map();
+    for (const t of tx) if (t[1] === 'c' && t[3] > 0) {
+      const m = norm(t[2]).match(/^(?:TRAF|TRFI|TRANSF)[A-Z]*\.? ?DE: ?([A-Z].*)/), w = m && m[1].split(/[ .]/);
+      if (w && w.length > 1 && w.length < 6 && !/GOBIERN|MINISTERIO|SEGURIDAD|AYUNTAM|DIPUTAC|HACIENDA|AGENCIA|\bS\.?[AL]\b/.test(m[1])) people.set(w[0], (people.get(w[0]) || 0) + 1);
+    }
+    return [...people].filter(([, n]) => n > 2).map(([k]) => k);
+  }
+
+  /** Clasifica todo: cada movimiento con su banco, su comercio, su categoría y si es un recibo domiciliado. */
+  function classify(g) {
     g = g || {};
     const raw = g.tx || [], cats = [...CATS.filter((c) => c.kind === 'gasto' && c.id !== 'otros'), ...(g.cats || []).map((c) => ({ id: c.id, name: c.name, words: [low(c.name)], kind: 'gasto', own: true })), ...CATS.filter((c) => c.id === 'otros' || c.kind !== 'gasto')];
     const byId = new Map(cats.map((c) => [c.id, c]));
     const rules = (g.rules || []).filter((r) => byId.has(r[1])).map(([t, c, n]) => [norm(t), c, n]).sort((a, b) => b[0].length - a[0].length);
-    let cardFrom = null;
-    for (const t of raw) if (t[1] === 't' && (!cardFrom || t[0] < cardFrom)) cardFrom = t[0];
-    const covered = cardFrom ? addDays(cardFrom, 5) : '9999'; // el recibo de los primeros días aún es del mes anterior
-    // Quién pone dinero: los nombres que salen en las transferencias recibidas
-    const people = new Map();
-    const from = (n) => n.match(/^(?:TRAF|TRFI|TRANSF)[A-Z]*\.? ?DE: ?([A-Z].*)/);
-    for (const t of raw) if (t[1] === 'c' && t[3] > 0) {
-      const m = from(norm(t[2])), w = m && m[1].split(/[ .]/);
-      if (w && w.length > 1 && w.length < 6 && !/GOBIERN|MINISTERIO|SEGURIDAD|AYUNTAM|DIPUTAC|HACIENDA|AGENCIA|\bS\.?[AL]\b/.test(m[1])) people.set(w[0], (people.get(w[0]) || 0) + 1);
+    const banks = banksOf(g).map((b) => ({ ...b, shared: !!b.shared, n: 0, first: null, last: null, cardFrom: null, balance: null })), bankById = new Map(banks.map((b) => [b.id, b])), stray = { id: '', shared: true, n: 0 };
+    for (const t of raw) {
+      const b = bankById.get(bankOf(t)) || stray; b.n++;
+      if (!b.first || t[0] < b.first) b.first = t[0];
+      if (!b.last || t[0] > b.last) b.last = t[0];
+      if (t[1] === 't' && (!b.cardFrom || t[0] < b.cardFrom)) b.cardFrom = t[0];
+      if (t[1] === 'c' && t[4] !== null && t[4] !== undefined && (!b.balance || t[0] > b.balance.date)) b.balance = { amount: t[4], date: t[0] };
     }
-    for (const [k, n] of people) if (n < 3) people.delete(k);
+    for (const b of banks) b.covered = b.cardFrom ? addDays(b.cardFrom, 5) : '9999'; // el recibo de los primeros días aún es del mes anterior
+    // Quién pone dinero en la cuenta común
+    const people = givers(raw.filter((t) => (bankById.get(bankOf(t)) || stray).shared));
+    // Cómo se nombran los otros bancos propios y el común
+    const names = banks.map((b) => { const k = BANKS.find((x) => x.name === b.name), own = norm(b.name); return { b, re: k ? k.re : own.length > 3 ? new RegExp(`\\b${own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`) : null }; }).filter((x) => x.re);
     const shops = new Map();
     const shopOf = (concept) => {
       if (shops.has(concept)) return shops.get(concept);
@@ -227,12 +269,29 @@
       shops.set(concept, r);
       return r;
     };
+    /** Un movimiento de un banco propio: aquí nadie «pone» dinero; hay sueldo, traspasos e inversiones. */
+    const own = (x, n, s, bank) => {
+      if (x.src === 'c') x.bill = /^(RBO|RECIBO|ADEUDO|DOMICILIACION|PRESTAMO \d)/.test(n) && !/^RECIBO (VISA|TARJ|MASTERCARD)/.test(n) && x.amount < 0;
+      if (x.cat === 'aporta') x.cat = x.amount < 0 ? 'comun' : 'recibido';
+      if (s.own) return;
+      const other = names.find((o) => o.b !== bank && o.re.test(n));
+      if (x.src === 'c' && /^RECIBO (VISA|TARJ|MASTERCARD)|^ABONO A LA TARJETA|^RECOBRO RECIBO TARJ|LIQUIDACION (DE )?(LA )?TARJ|PAGO (DE )?(LA )?TARJETA/.test(n)) { x.cat = x.date >= bank.covered ? 'pagotarjeta' : 'tarjeta'; x.shop = 'Tarjeta'; }
+      else if (x.src === 'c' && /ESCRITURA|LIQUIDAC\.PROVISION|^FORMALIZ/.test(n)) x.cat = 'compracasa';
+      else if (other && !x.bill) x.cat = other.b.shared ? (x.amount < 0 ? 'comun' : 'traspaso') : 'traspaso';
+      else if (BROKERS.test(n) && !BANKS.some((b) => b.name === bank.name && b.re.test(n))) x.cat = 'inversion';
+      else if (x.src === 't') return;
+      else if (x.amount > 0 && /NOMINA|SUELDO|SALARIO|PENSION/.test(n)) { x.cat = 'sueldo'; x.shop = 'Sueldo'; }
+      else if (x.amount > 0 && /GOBIERN|AYUDAS? A LAS? FAMILIA|SEGURIDAD SOCIAL|MINISTERIO|AGENCIA TRIB/.test(n)) { x.cat = 'ayudas'; x.shop = 'Ayudas públicas'; }
+      else if (x.amount > 0 && s.cat !== 'banco' && !/^(RBO|RECIBO|ADEUDO|DEV)/.test(n)) x.cat = 'recibido';
+      else if (!s.cat && !x.bill && x.amount < 0 && /BIZUM|TRANSF|TRASP|^TR(AF|FI)/.test(n)) x.cat = 'bizum';
+    };
     const list = raw.map((t, i) => {
       const [date, src, concept, amount, balance, manual] = t, n = norm(concept), s = shopOf(concept), x = { i, date, src, concept, amount, balance: balance ?? null, shop: s.name, key: s.key, cat: s.cat, bill: false, who: '' };
-      if (src === 'c') {
+      const bank = bankById.get(bankOf(t)) || stray, covered = bank.covered || '9999'; x.bank = bank.id; x.mine = !bank.shared;
+      if (x.mine) own(x, n, s, bank); else if (src === 'c') {
         x.bill = /^RBO|^PRESTAMO \d/.test(n) && amount < 0;
         if (!s.own) {
-          const who = amount > 0 && [...people.keys()].find((p) => new RegExp(`\\b${p}\\b`).test(n));
+          const who = amount > 0 && people.find((p) => new RegExp(`\\b${p}\\b`).test(n));
           if (/^RECIBO VISA|^RECIBO TARJ|^ABONO A LA TARJETA|^RECOBRO RECIBO TARJ|^LIQUIDACION TARJ/.test(n)) { x.cat = date >= covered ? 'pagotarjeta' : 'tarjeta'; x.shop = 'Tarjeta'; }
           else if (/ESCRITURA|LIQUIDAC\.PROVISION|^FORMALIZ/.test(n) || amount <= -20000 || amount >= 5000) x.cat = 'compracasa';
           else if (/GOBIERN|AYUDAS? A LAS? FAMILIA|SEGURIDAD SOCIAL|MINISTERIO/.test(n) && amount > 0) { x.cat = 'ayudas'; x.shop = 'Ayudas públicas'; }
@@ -252,7 +311,7 @@
       return x;
     });
     // Cobrado y devuelto entero (la retención de la gasolinera, una reserva anulada, una compra devuelta): como si no hubiera pasado
-    const charged = new Map(), id = (x) => x.src + '|' + x.shop + '|' + Math.abs(x.amount).toFixed(2);
+    const charged = new Map(), id = (x) => x.bank + '|' + x.src + '|' + x.shop + '|' + Math.abs(x.amount).toFixed(2);
     for (const x of list) if (x.kind === 'gasto' && x.src === 't' && x.amount < 0) { if (!charged.has(id(x))) charged.set(id(x), []); charged.get(id(x)).push(x); }
     for (const x of list) if (x.kind === 'gasto' && x.src === 't' && x.amount > 0) {
       const l = charged.get(id(x)) || [], k = l.findIndex((y) => y.date <= x.date && y.date >= addDays(x.date, -60)); // del más nuevo al más antiguo
@@ -260,15 +319,53 @@
     }
     // Lo que entra y sale con el mismo concepto y casi el mismo importe en dos meses (la paga de otro que pasa por aquí) no es gasto
     const pairs = new Map();
-    for (const x of list) if (x.src === 'c' && !x.manual && (x.cat === 'bizum' || x.cat === 'recibido')) { const k = norm(x.concept); if (!pairs.has(k)) pairs.set(k, []); pairs.get(k).push(x); }
+    for (const x of list) if (x.src === 'c' && !x.manual && (x.cat === 'bizum' || x.cat === 'recibido')) { const k = x.bank + '|' + norm(x.concept); if (!pairs.has(k)) pairs.set(k, []); pairs.get(k).push(x); }
     for (const l of pairs.values()) {
       const inn = sum(l.filter((x) => x.amount > 0), (x) => x.amount), out = -sum(l.filter((x) => x.amount < 0), (x) => x.amount), d = l.map((x) => x.date).sort();
       if (inn > 0 && out > 0 && Math.abs(inn - out) <= Math.max(inn, out) * 0.02 && addDays(d[0], 62) >= d[d.length - 1]) for (const x of l) { x.cat = 'paso'; x.kind = 'no'; x.spent = 0; }
     }
-    const dates = raw.map((t) => t[0]), last = dates.length ? dates.reduce((a, b) => (a > b ? a : b)) : null, first = dates.length ? dates.reduce((a, b) => (a < b ? a : b)) : null;
-    const lastBal = list.find((x) => x.src === 'c' && x.balance !== null);
-    return { list, cats, byId, first, last, cardFrom, people: [...people.keys()].map(nice), balance: lastBal ? { amount: lastBal.balance, date: lastBal.date } : null, years: [...new Set(dates.map((d) => +d.slice(0, 4)))].sort((a, b) => b - a) };
+    link(list, byId);
+    return { list, cats, byId, banks, people: people.map(nice) };
   }
+
+  /**
+   * Empareja el mismo dinero visto desde dos bancos: sale de uno y entra en otro, mismo importe y con pocos días de diferencia.
+   *  - Propio → común: es lo que se pone en la común. Solo casa con las aportaciones de una persona, la que más coincide: la dueña de la cartera.
+   *  - Entre bancos propios: un traspaso. Común → propio: dinero que vuelve.
+   */
+  function link(list, byId) {
+    const acc = list.filter((x) => x.src === 'c' && !x.bill && !x.off), mine = acc.filter((x) => x.mine), common = acc.filter((x) => !x.mine), set = (x, cat) => { if (!x.manual) { x.cat = cat; x.kind = byId.get(cat).kind; x.spent = 0; } };
+    if (!mine.length) return;
+    const loose = ['bizum', 'otros', 'traspaso', 'comun'], outs = mine.filter((x) => x.amount < 0 && (loose.includes(x.cat) || x.cat === 'inversion')).reverse(), day = (x) => Date.parse(x.date) / 864e5, biz = (x) => /^BIZUM/.test(norm(x.concept));
+    const index = (l) => { const m = new Map(); for (const x of l) { const k = Math.abs(x.amount).toFixed(2); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+    const near = (map, o, ok) => (map.get(Math.abs(o.amount).toFixed(2)) || []).filter((x) => !x.pair && day(x) - day(o) >= -1 && day(x) - day(o) <= 5 && ok(x)).sort((a, b) => Math.abs(day(a) - day(o)) - Math.abs(day(b) - day(o)));
+    const join = (a, b) => { a.pair = true; b.pair = true; };
+    const puts = index(common.filter((x) => x.amount > 0 && x.cat === 'aporta')), votes = new Map();
+    for (const o of outs) if (!o.manual || o.cat === 'comun') for (const w of new Set(near(puts, o, () => true).map((x) => x.who))) votes.set(w, (votes.get(w) || 0) + 1);
+    const me = [...votes].sort((a, b) => b[1] - a[1]).map(([w]) => w)[0];
+    for (const o of outs) if (me && (!o.manual || o.cat === 'comun')) { const x = near(puts, o, (y) => y.who === me)[0]; if (x) { join(o, x); set(o, 'comun'); } }
+    const ins = index(mine.filter((x) => x.amount > 0 && ['recibido', 'traspaso', 'inversion'].includes(x.cat) && !biz(x)));
+    for (const o of outs) if (!o.pair && !biz(o) && o.cat !== 'comun') { const x = near(ins, o, (y) => y.bank !== o.bank)[0]; if (x) { join(o, x); set(o, 'traspaso'); set(x, 'traspaso'); } }
+    const back = index(mine.filter((x) => x.amount > 0 && ['recibido', 'traspaso'].includes(x.cat)));
+    for (const o of common.filter((x) => x.amount <= -20 && x.cat === 'bizum').reverse()) { const x = near(back, o, () => true)[0]; if (x) { join(o, x); x.back = o.back = true; } }
+  }
+
+  /** Lo que se ve: 'shared' (bancos compartidos), 'mine' (los propios) o 'all'. En 'all', lo que pasa de un lado a otro no es gasto ni ingreso. */
+  function view(c, scope) {
+    const banks = c.banks.filter((b) => b.n && (scope === 'all' || b.shared === (scope === 'shared'))), ids = new Set(banks.map((b) => b.id)), cats = c.cats;
+    let list = scope === 'all' ? c.list : c.list.filter((x) => ids.has(x.bank));
+    if (scope === 'all' && c.list.some((x) => x.pair)) list = list.map((x) => (x.pair && (x.cat === 'aporta' || x.back) ? { ...x, cat: x.back ? 'paso' : 'comun', kind: 'no', spent: 0 } : x));
+    const low1 = (v) => (v.length ? v.reduce((a, b) => (a < b ? a : b)) : null), top1 = (v) => (v.length ? v.reduce((a, b) => (a > b ? a : b)) : null), firsts = banks.map((b) => b.first), bal = banks.filter((b) => b.balance), cards = banks.map((b) => b.cardFrom).filter(Boolean);
+    const m = {
+      list, cats, byId: c.byId, banks, allBanks: c.banks, scope, mine: scope === 'mine', full: c.list,
+      first: low1(firsts), start: top1(firsts), last: top1(banks.map((b) => b.last)), cardFrom: top1(cards), people: scope === 'mine' ? [] : c.people, everyone: c.people,
+      balance: bal.length ? { amount: cents(sum(bal, (b) => b.balance.amount)), date: low1(bal.map((b) => b.balance.date)) } : null,
+      years: [...new Set(list.map((x) => +x.date.slice(0, 4)))].sort((a, b) => b - a),
+    };
+    Object.defineProperty(m, 'common', { get: () => (scope === 'shared' ? m : view(c, 'shared')) });
+    return m;
+  }
+  const build = (g, scope) => view(classify(g), scope || 'all');
 
   /* ---------------- Sumas ---------------- */
   const inside = (p) => (x) => (!p.from || x.date >= p.from) && (!p.to || x.date <= p.to);
@@ -296,7 +393,7 @@
     if (!p.from || !p.to || !m.last || Date.parse(p.to) - Date.parse(p.from) > 367 * 864e5) return null;
     const back = (d) => { const y = +d.slice(0, 4) - 1; return d.slice(5) === '02-29' ? `${y}-02-28` : y + d.slice(4); };
     const q = { from: back(p.from), to: back(p.to > m.last ? m.last : p.to) };
-    const start = m.first && m.first.slice(8) <= '07' ? m.first.slice(0, 7) + '-01' : m.first;
+    const start = m.start && m.start.slice(8) <= '07' ? m.start.slice(0, 7) + '-01' : m.start; // desde cuándo hay datos de todos los bancos
     return q.from < start ? null : { ...q, label: q.from.slice(0, 4), detail: !m.cardFrom || q.from >= m.cardFrom.slice(0, 7) + '-01' };
   }
 
@@ -309,6 +406,8 @@
       income: cents(sum(put, (x) => x.amount)),
       people: [...put.filter((x) => x.cat === 'aporta').reduce((a, x) => a.set(x.who, (a.get(x.who) || 0) + x.amount), new Map())].map(([who, v]) => ({ who, total: cents(v) })).sort((a, b) => b.total - a.total),
       other: cents(sum(put.filter((x) => x.cat !== 'aporta'), (x) => x.amount)),
+      sources: [...put.reduce((a, x) => { const k = x.cat === 'aporta' ? 'p:' + x.who : x.cat; return a.set(k, (a.get(k) || 0) + x.amount); }, new Map())].map(([key, v]) => ({ key, name: key.startsWith('p:') ? key.slice(2) : m.byId.get(key).name, total: cents(v) })).sort((a, b) => b.total - a.total),
+      toCommon: cents(sum(list.filter((x) => x.cat === 'comun' && x.mine), (x) => -x.amount)), invested: cents(sum(list.filter((x) => x.cat === 'inversion' && x.mine), (x) => -x.amount)),
       cats: group(spend, (x) => x.cat).filter((r) => Math.abs(r.total) > 0.005), shops: group(spend.filter((x) => x.cat !== 'tarjeta' && !x.bill), (x) => x.shop).filter((r) => Math.abs(r.total) > 0.005),
     };
   }
@@ -347,25 +446,25 @@
   /** Ideas para gastar menos, sacadas de los últimos 12 meses. save: euros al año, siempre con la suposición escrita. */
   function advice(m) {
     if (!m.last) return [];
-    const p = { from: addDays(m.last, -364), to: m.last }, q = { from: addDays(m.last, -729), to: addDays(m.last, -365) }, now = summary(m, p), old = m.cardFrom && m.cardFrom <= q.from && m.first <= q.from ? summary(m, q) : null;
+    const p = { from: addDays(m.last, -364), to: m.last }, q = { from: addDays(m.last, -729), to: addDays(m.last, -365) }, now = summary(m, p), old = m.cardFrom && m.cardFrom <= q.from && m.start <= q.from ? summary(m, q) : null, we = (many, one) => (m.mine ? one : many);
     const cat = (s, id) => (s.cats.find((c) => c.key === id) || { total: 0, n: 0 }), out = [], add = (title, text, save, ref) => out.push({ title, text, save: save ? Math.round(save) : 0, ref });
     const eur = (v) => Math.round(v).toLocaleString('es-ES', { useGrouping: 'always' }) + ' €';
     if (now.months < 2) return [];
     const food = cat(now, 'bares').total + cat(now, 'domicilio').total, times = cat(now, 'bares').n + cat(now, 'domicilio').n;
-    if (food > 300) add('Comer fuera y a domicilio', `${eur(food)} en un año, en ${times} veces.${cat(now, 'domicilio').total > 60 ? ` De ahí, ${eur(cat(now, 'domicilio').total)} son pedidos a casa (unos ${eur(cat(now, 'domicilio').total / Math.max(1, cat(now, 'domicilio').n))} cada uno).` : ''} Si quitarais una de cada cuatro, serían:`, food / 4, { cat: 'bares' });
+    if (food > 300) add('Comer fuera y a domicilio', `${eur(food)} en un año, en ${times} veces.${cat(now, 'domicilio').total > 60 ? ` De ahí, ${eur(cat(now, 'domicilio').total)} son pedidos a casa (unos ${eur(cat(now, 'domicilio').total / Math.max(1, cat(now, 'domicilio').n))} cada uno).` : ''} Si ${we('quitarais', 'quitaras')} una de cada cuatro, serían:`, food / 4, { cat: 'bares' });
     const sup = now.spend.filter((x) => x.cat === 'super' && x.spent > 0);
     if (sup.length > 40) {
       const small = sup.filter((x) => x.spent < 15), days = new Set(sup.map((x) => x.date)).size, sm = sum(small, (x) => x.spent);
-      add('Muchos viajes al súper', `Compráis ${(days / (now.months * 4.345)).toLocaleString('es-ES', { maximumFractionDigits: 1 })} días por semana. ${small.length} compras fueron de menos de 15 € y suman ${eur(sm)}: suelen ser las de «ya que estoy». Con lista y menos visitas, si evitarais un tercio de esas:`, sm / 3, { cat: 'super' });
+      add('Muchos viajes al súper', `${we('Compráis', 'Compras')} ${(days / (now.months * 4.345)).toLocaleString('es-ES', { maximumFractionDigits: 1 })} días por semana. ${small.length} compras fueron de menos de 15 € y suman ${eur(sm)}: suelen ser las de «ya que estoy». Con lista y menos visitas, si ${we('evitarais', 'evitaras')} un tercio de esas:`, sm / 3, { cat: 'super' });
     }
     const on = cat(now, 'online');
     if (on.total > 200) add('Compras por internet', `${on.n} pedidos en un año, ${eur(on.total)}. Dejarlos un par de días en la cesta antes de pagar ayuda a quitar los de capricho. Si uno de cada cinco no se hiciera:`, on.total / 5, { cat: 'online' });
     const tel = cat(now, 'telefono').total, ins = now.spend.filter((x) => x.cat === 'seguros'), insT = sum(ins, (x) => x.spent);
-    for (const b of bills(m).filter((x) => x.active && x.rise > 0.08 && x.rise < 2 && (x.per - x.perBefore) * x.times > 25 && !['comunidad', 'cole', 'tasas', 'hipoteca', ...(tel > 480 ? ['telefono'] : []), ...(insT > 300 ? ['seguros'] : [])].includes(x.cat))) add(`${b.name} ha subido`, `Cada recibo sale a unos ${eur(b.per)} de media; en los 12 meses anteriores, a ${eur(b.perBefore)}.${b.cat === 'luz' ? ' Puede ser el precio o que gastáis más.' : ''} Compara otra oferta o llama para que os la mejoren. Volver a lo de antes serían:`, (b.per - b.perBefore) * b.times, { shop: b.name });
-    if (insT > 300) add('Seguros y alarma', `${eur(insT)} al año (${group(ins, (x) => x.shop).map((r) => r.key).slice(0, 4).join(', ')}). Antes de cada renovación, pide un par de precios. Si consiguierais un 15 % menos:`, insT * 0.15, { cat: 'seguros' });
+    for (const b of bills(m).filter((x) => x.active && x.rise > 0.08 && x.rise < 2 && (x.per - x.perBefore) * x.times > 25 && !['comunidad', 'cole', 'tasas', 'hipoteca', ...(tel > 480 ? ['telefono'] : []), ...(insT > 300 ? ['seguros'] : [])].includes(x.cat))) add(`${b.name} ha subido`, `Cada recibo sale a unos ${eur(b.per)} de media; en los 12 meses anteriores, a ${eur(b.perBefore)}.${b.cat === 'luz' ? ` Puede ser el precio o que ${we('gastáis', 'gastas')} más.` : ''} Compara otra oferta o llama para que ${we('os', 'te')} la mejoren. Volver a lo de antes serían:`, (b.per - b.perBefore) * b.times, { shop: b.name });
+    if (insT > 300) add('Seguros y alarma', `${eur(insT)} al año (${group(ins, (x) => x.shop).map((r) => r.key).slice(0, 4).join(', ')}). Antes de cada renovación, pide un par de precios. Si ${we('consiguierais', 'consiguieras')} un 15 % menos:`, insT * 0.15, { cat: 'seguros' });
     if (tel > 480) add('Internet y teléfono', `${eur(tel)} al año. Comparar tarifas una vez al año suele compensar. Con un 20 % menos:`, tel * 0.2, { cat: 'telefono' });
     const subs = now.spend.filter((x) => x.cat === 'subs'), subT = sum(subs, (x) => x.spent);
-    if (subT > 40) add('Suscripciones', `${eur(subT)} en un año (${group(subs, (x) => x.shop).map((r) => r.key).slice(0, 5).join(', ')}). Mira si las usáis todas.`, 0, { cat: 'subs' });
+    if (subT > 40) add('Suscripciones', `${eur(subT)} en un año (${group(subs, (x) => x.shop).map((r) => r.key).slice(0, 5).join(', ')}). Mira si las ${we('usáis', 'usas')} todas.`, 0, { cat: 'subs' });
     const fee = cat(now, 'banco').total; if (fee > 5) add('Comisiones del banco', `${eur(fee)} en un año. Reclámalas o pide que te las quiten.`, fee, { cat: 'banco' });
     if (old) for (const c of now.cats.map((x) => ({ ...x, up: x.total - cat(old, x.key).total })).sort((a, b) => b.up - a.up).slice(0, 5)) {
       const was = c.total - c.up, up = c.up;
@@ -447,16 +546,21 @@
     if (!q) return null;
     if (!m.list.length) return { kind: 'nada' };
     const { periods: ps, rest } = periods(q, m, today), { found, unknown } = subject(rest, m), names = found.map((f) => f.name);
-    const is = (re) => re.test(q), who = m.people.filter((p) => has(q, plain(p)));
+    const is = (re) => re.test(q), who = m.everyone.filter((p) => has(q, plain(p)));
     const base = { about: names, found, filter: found.length ? about(found) : null };
     const thisYear = yearPeriod(m, +today.slice(0, 4)), fallback = m.years.includes(+today.slice(0, 4)) ? thisYear : yearPeriod(m, m.years[0]), p = ps[0] || fallback;
     const spend = (per) => m.list.filter((x) => x.kind === 'gasto' && inside(per)(x) && (!base.filter || base.filter(x)));
     const pack = (per) => { const l = spend(per), months = monthsIn(m, per), total = cents(sum(l, (x) => x.spent)); return { period: per, total, n: l.filter((x) => x.spent > 0).length, days: new Set(l.filter((x) => x.spent > 0).map((x) => x.date)).size, months, perMonth: months >= 1 ? total / months : total, list: l }; };
 
     if (is(/ahorr|consejo|recomend|recort|gastar menos|reducir/)) return { kind: 'consejos', items: advice(m) };
-    if (is(/\bsaldo\b|cuanto (dinero )?(hay|queda|tenemos) en la cuenta/) && !found.length) return { kind: 'saldo', balance: m.balance };
-    if (who.length && is(/pone|puesto|mete|metido|ingres|aport|transf|pasa/) || is(/quien (pone|mete|ha |aporta)|aportacion|cuanto (dinero )?(hemos |he |ha |han |has )?(metid|mete|meto|puest|pone|pongo|ingres|aport)/)) {
-      const s = summary(m, p); return { kind: 'aportaciones', period: p, people: who.length ? s.people.filter((r) => who.includes(r.who)) : s.people, all: s.people, income: s.income, other: s.other, only: who };
+    if (is(/\bsaldo\b|cuanto (dinero )?(hay|queda|tenemos) en la cuenta/) && !found.length) return { kind: 'saldo', balance: m.balance, banks: m.banks.filter((b) => b.balance) };
+    const giving = is(/quien (pone|mete|ha |aporta)|aportacion|cuanto (dinero )?(hemos |he |ha |han |has )?(metid|mete|meto|puest|pone|pongo|ingres|aport)/);
+    if (!who.length && m.scope !== 'shared' && (is(/cuenta comun|(en|a) la comun/) || (m.mine && giving))) {
+      const l = m.list.filter((x) => x.cat === 'comun' && x.mine && inside(p)(x)), months = monthsIn(m, p), total = cents(sum(l, (x) => -x.amount)); return { kind: 'comun', period: p, total, n: l.length, months, perMonth: months >= 1 ? total / months : total };
+    }
+    if (m.scope !== 'shared' && is(/sueldo|nomina|cuanto (dinero )?(he |hemos )?(cobr|gan|entr)|ingresos/)) { const s = summary(m, p); return { kind: 'ingresos', period: p, total: s.income, months: s.months, perMonth: s.perMonth && s.months >= 1 ? s.income / s.months : s.income, sources: s.sources }; }
+    if (who.length && is(/pone|puesto|mete|metido|ingres|aport|transf|pasa/) || giving) {
+      const s = summary(m.common, p); return { kind: 'aportaciones', period: p, people: who.length ? s.people.filter((r) => who.includes(r.who)) : s.people, all: s.people, income: s.income, other: s.other, only: who };
     }
     if (is(/domicilia|recibo|gastos fijos|fijo al mes|fijos/) && !found.length) { const all = bills(m).filter((b) => b.active), up = is(/subid|sube|mas caro/); return { kind: 'recibos', up, items: up ? all.filter((b) => b.rise > 0.03).sort((x, y) => y.rise - x.rise) : all }; }
     if (unknown && !is(/^(resumen|todo)$/)) return { kind: 'desconocido', word: unknown };
@@ -493,8 +597,8 @@
 
   function toCsv(m) {
     const q = (s) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-    return '\uFEFF' + ['Fecha;Origen;Concepto;Comercio;Categoría;Importe;Saldo', ...m.list.map((x) => [x.date.split('-').reverse().join('/'), x.src === 't' ? 'Tarjeta' : 'Cuenta', q(x.concept), q(x.shop), m.byId.get(x.cat).name, x.amount.toFixed(2).replace('.', ','), x.balance === null ? '' : x.balance.toFixed(2).replace('.', ',')].join(';'))].join('\r\n') + '\r\n';
+    return '\uFEFF' + ['Fecha;Origen;Concepto;Comercio;Categoría;Importe;Saldo;Banco', ...m.list.map((x) => [x.date.split('-').reverse().join('/'), x.src === 't' ? 'Tarjeta' : 'Cuenta', q(x.concept), q(x.shop), m.byId.get(x.cat).name, x.amount.toFixed(2).replace('.', ','), x.balance === null ? '' : x.balance.toFixed(2).replace('.', ','), q((m.banks.find((b) => b.id === x.bank) || { name: '' }).name)].join(';'))].join('\r\n') + '\r\n';
   }
 
-  root.Gastos = { CATS, norm, plain, fromCsv, fromPdf, fromRules, chain, merge, build, summary, byMonth, bills, advice, ask, before, yearPeriod, monthPeriod, inside, group, monthsIn, about, toCsv };
+  root.Gastos = { CATS, norm, plain, fromCsv, fromPdf, fromRules, chain, merge, guessBank, banksOf, bankOf, withCat, givers, BANKS: BANKS.map((b) => b.name), classify, view, build, summary, byMonth, bills, advice, ask, before, yearPeriod, monthPeriod, inside, group, monthsIn, about, toCsv };
 })(typeof window === 'undefined' ? globalThis : window);
